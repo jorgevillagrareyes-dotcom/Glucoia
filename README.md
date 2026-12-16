@@ -3,7 +3,9 @@
 App personal (web instalable en el iPhone) inspirada en SmartGluco:
 
 - **Glucosa en vivo** de tu FreeStyle Libre vía LibreLinkUp, con flecha de tendencia y gráfico de 12 h.
-- **Carbohidratos y macros con Claude**: foto del plato o descripción → alimentos, gramos, carbos, proteínas, grasas, fibra, kcal, rango y nivel de confianza. Siempre revisas y aceptas los carbos antes de usarlos.
+- **Carbohidratos y macros con Claude**: foto del plato o descripción → alimentos, gramos, carbos, proteínas, grasas, fibra, kcal, rango y nivel de confianza. Puedes corregir gramos o macros de cada alimento. Siempre revisas y aceptas los carbos antes de usarlos.
+- **Índice y carga glucémica**: IG por alimento (referencia: tablas internacionales 2021), IG de la comida ponderado por carbohidratos disponibles y carga glucémica (IG × carbos disponibles ÷ 100).
+- **Contabilidad de macros**: totales por día con navegación entre días, % de calorías por macronutriente, fibra, carga glucémica e IG promedio del día, gráfico de los últimos 7 días y promedios diarios.
 - **Calculadora de dosis** con tu ratio, sensibilidad y meta, descontando la insulina activa (modelo exponencial de Loop), con tope de rápida en 6 h, modo ejercicio y bloqueo con glucosa bajo 70.
 - **Registro** de comidas, insulina rápida y basal, y glucosa manual. Tiempo en rango (7 días) y GMI (14 días) a medida que se acumulan datos.
 - **Tu noche**: a las 23:00 proyecta tu glucosa de las próximas 8 h (insulina activa, carbohidratos por absorber y tendencia) y suma factores de riesgo de baja nocturna. En la mañana compara con lo que pasó.
@@ -88,6 +90,7 @@ lib/alerts.js         Qué alerta mandar y cada cuánto repetirla
 lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
 public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
 public/js/learn.js    Modelo personal de Tu noche (aprende de tus noches)
+public/js/nutri.js    IG, carga glucémica y totales de macros
 lib/librelinkup.js    Cliente LibreLinkUp (login, región, Account-Id, gráfico)
 lib/nutrition.js      Prompt y esquema de Claude (tool use)
 lib/auth.js           Verificación del PIN

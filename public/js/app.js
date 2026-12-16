@@ -4,6 +4,7 @@ import {
 } from './bolus.js';
 import { nightRisk, nightSummary, localParts } from './forecast.js';
 import { snapshot, resolveNight, fitModel, mergeNights, MIN_NIGHTS } from './learn.js';
+import { mealTotals, itemGlycemic, igCategory, cgCategory, scaleItem, dayTotals, withGlycemic } from './nutri.js';
 import { ICON, LOGO } from './icons.js';
 import { SOURCES_HTML } from './sources.js';
 
@@ -44,7 +45,7 @@ function save() {
   }
 }
 
-const ui = { tab: 'diario', heroMode: 'glucosa', glucose: null, gError: '', loading: false, server: null };
+const ui = { tab: 'diario', heroMode: 'glucosa', glucose: null, gError: '', loading: false, server: null, macroDay: null };
 const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Santiago'; } catch { return 'America/Santiago'; } })();
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -162,9 +163,7 @@ const exercisePct = () => (db.exercise && new Date(db.exercise.until) > new Date
 const iobNow = () => insulinOnBoard(db.doses, Date.now(), db.settings);
 const hasRatios = () => validateSettings(db.settings).length === 0;
 function todayTotals() {
-  const meals = db.meals.filter((m) => isToday(m.t));
-  const s = (k) => meals.reduce((a, m) => a + (Number(m[k]) || 0), 0);
-  return { n: meals.length, carbs: s('carbs'), prot: s('prot'), fat: s('fat'), kcal: s('kcal') };
+  return dayTotals(db.meals.filter((m) => isToday(m.t)).map(withGlycemic));
 }
 
 /* ================= Render principal ================= */
@@ -274,7 +273,8 @@ function macrosBlock(tt) {
       <div><span class="k"><i style="background:var(--prot)"></i>Proteínas</span><b>${fmt(tt.prot)} <small>g</small></b></div>
       <div><span class="k"><i style="background:var(--fat)"></i>Grasas</span><b>${fmt(tt.fat)} <small>g</small></b></div>
     </div>
-    <p class="muted small" style="margin:12px 0 0">Totales de tus registros de hoy. No son metas nutricionales.</p>
+    <p style="margin:14px 0 0"><span class="muted">Fibra</span> <b>${fmt(tt.fiber)} g</b> <span class="muted">· Carga glucémica</span> <b>${fmt(tt.cg)}</b>${tt.ig != null ? ` <span class="muted">· IG promedio</span> <b>${tt.ig}</b>` : ''}</p>
+    <p class="muted small" style="margin:8px 0 0">Totales de tus registros de hoy. No son metas nutricionales.</p>
   </div>`;
 }
 
@@ -359,14 +359,75 @@ function chartSvg() {
 
 /* ---------- Comidas ---------- */
 
+const dayOf = (t) => localParts(new Date(t).getTime(), TZ).date;
+const todayStr = () => localParts(Date.now(), TZ).date;
+function shiftDay(date, n) { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function dayLabel(date) {
+  if (date === todayStr()) return 'Hoy';
+  if (date === shiftDay(todayStr(), -1)) return 'Ayer';
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+}
+const mealsOn = (date) => db.meals.filter((m) => dayOf(m.t) === date).map(withGlycemic).sort((a, b) => a.t.localeCompare(b.t));
+
+const IG_CLS = { bajo: 'alta', medio: 'media', alto: 'baja' }; // reutiliza colores de .badge (verde/ámbar/rojo)
+const CG_CLS = { baja: 'alta', media: 'media', alta: 'baja' };
+function glyBadges(ig, cg, small = false) {
+  const st = small ? 'style="font-size:11px;padding:3px 8px"' : '';
+  const igc = igCategory(ig); const cgc = cgCategory(cg);
+  return `${ig != null ? `<span class="badge ${IG_CLS[igc]}" ${st}>IG ${ig} · ${igc}</span>` : `<span class="badge" ${st} style="background:var(--card-soft);color:var(--muted)">IG sin dato</span>`}
+    <span class="badge ${CG_CLS[cgc]}" ${st}>CG ${fmt(cg)} · ${cgc}</span>`;
+}
+
+function macroBar(pct) {
+  return `<div class="macro-bar">
+    <span style="width:${pct.carbs}%;background:var(--carb)"></span><span style="width:${pct.prot}%;background:var(--prot)"></span><span style="width:${pct.fat}%;background:var(--fat)"></span></div>`;
+}
+
+function weekChart() {
+  const days = []; for (let i = 6; i >= 0; i--) days.push(shiftDay(todayStr(), -i));
+  const tots = days.map((d) => ({ d, ...dayTotals(mealsOn(d)) }));
+  const withData = tots.filter((t) => t.n);
+  const W = 340, Hh = 150, L = 8, B = 30, T = 18;
+  const max = Math.max(100, ...tots.map((t) => t.carbs));
+  const bw = (W - L * 2) / 7;
+  const bars = tots.map((t, i) => {
+    const h = (t.carbs / max) * (Hh - T - B);
+    const x = L + i * bw + bw * 0.2;
+    const sel = t.d === ui.macroDay;
+    return `<g data-day="${t.d}" style="cursor:pointer">
+      <rect x="${L + i * bw}" y="0" width="${bw}" height="${Hh}" fill="transparent"/>
+      <rect x="${x}" y="${Hh - B - h}" width="${bw * 0.6}" height="${Math.max(h, t.n ? 2 : 0)}" rx="5" fill="${sel ? 'var(--navy)' : 'var(--carb)'}"/>
+      ${t.n ? `<text class="lbl" x="${x + bw * 0.3}" y="${Hh - B - h - 5}" text-anchor="middle">${t.carbs}</text>` : ''}
+      <text class="lbl" x="${x + bw * 0.3}" y="${Hh - 12}" text-anchor="middle" style="${sel ? 'fill:var(--text);font-weight:800' : ''}">${new Date(`${t.d}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', timeZone: 'UTC' }).slice(0, 2)}</text>
+    </g>`;
+  }).join('');
+  const avg = (k) => (withData.length ? withData.reduce((a, t) => a + (t[k] || 0), 0) / withData.length : 0);
+  return `<div class="card">
+    <div class="row-between"><h3>Últimos 7 días</h3><span class="muted small">g de carbohidratos por día</span></div>
+    <div class="chart" style="margin-top:6px"><svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Carbohidratos por día">${bars}</svg></div>
+    ${withData.length ? `<table class="breakdown" style="margin-top:4px">
+      <tr><td>Promedio diario (${withData.length} día${withData.length === 1 ? '' : 's'} con registros)</td><td></td></tr>
+      <tr><td>Calorías</td><td>${fmt(avg('kcal'))} kcal</td></tr>
+      <tr><td>Carbohidratos</td><td>${fmt(avg('carbs'))} g</td></tr>
+      <tr><td>Proteínas</td><td>${fmt(avg('prot'))} g</td></tr>
+      <tr><td>Grasas</td><td>${fmt(avg('fat'))} g</td></tr>
+      <tr><td>Fibra</td><td>${fmt(avg('fiber'))} g</td></tr>
+      <tr><td>Carga glucémica</td><td>${fmt(avg('cg'))}</td></tr>
+    </table>` : '<p class="muted small" style="margin:6px 0 0">Aún no hay registros esta semana.</p>'}
+  </div>`;
+}
+
 function screenComidas() {
-  const tt = todayTotals();
-  const recent = db.meals.slice().sort((a, b) => b.t.localeCompare(a.t)).slice(0, 30);
+  ui.macroDay ||= todayStr();
+  const day = ui.macroDay;
+  const meals = mealsOn(day);
+  const t = dayTotals(meals);
+  const isTodaySel = day === todayStr();
   return `<main class="screen no-actions">
     ${head('Comidas')}
     <div class="muted" style="font-size:20px;font-weight:600">Hoy</div>
-    <div class="big-carbs"><b>${fmt(tt.carbs)}</b><span>g de carbohidratos</span></div>
-    <div class="muted" style="font-size:18px;font-weight:600;margin-bottom:24px">${tt.n} comida${tt.n === 1 ? '' : 's'}</div>
+    <div class="big-carbs"><b>${fmt(todayTotals().carbs)}</b><span>g de carbohidratos</span></div>
+    <div class="muted" style="font-size:18px;font-weight:600;margin-bottom:24px">${todayTotals().n} comida${todayTotals().n === 1 ? '' : 's'}</div>
 
     <h2 style="margin-bottom:14px">Registrar comida</h2>
     <button class="hero-action" data-act="foto"><span class="ico">${ICON.camera}</span><span style="flex:1"><b>Foto con IA</b><span>Saca una foto a tu plato</span></span>${ICON.chevron}</button>
@@ -375,14 +436,33 @@ function screenComidas() {
       <button class="tile" data-act="manual"><span class="circ">${ICON.plusCircle}</span><b>Ya sé los carbos</b><span>Escribe los gramos</span></button>
     </div>
 
-    <div class="section-title"><h2>Historial</h2></div>
-    <div class="card">${recent.length ? `<ul class="timeline">${recent.map((m) => `
-      <li class="tl" style="grid-template-columns:58px 46px 1fr auto">
-        <span class="time">${isToday(m.t) ? hhmm(m.t) : new Date(m.t).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' })}</span>
-        ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
-        <span class="what">${esc(m.name)}<br><span class="muted small">P ${fmt(m.prot)} g · G ${fmt(m.fat)} g · ${fmt(m.kcal)} kcal</span></span>
-        <span class="amt">${fmt(m.carbs)} <small>g</small> <button class="del" data-del="meal:${m.id}" aria-label="Borrar">${ICON.x}</button></span>
-      </li>`).join('')}</ul>` : '<p class="muted center">Aún no registras comidas.</p>'}</div>
+    <div class="section-title"><h2>Tus macros</h2></div>
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px">
+        <button class="back-btn" data-dayshift="-1" aria-label="Día anterior" style="width:44px;height:44px">${ICON.back}</button>
+        <h3 style="text-transform:capitalize;text-align:center;flex:1">${esc(dayLabel(day))}</h3>
+        <button class="back-btn" data-dayshift="1" aria-label="Día siguiente" style="width:44px;height:44px;transform:scaleX(-1)" ${isTodaySel ? 'disabled' : ''}>${ICON.back}</button>
+      </div>
+      <div class="kcal"><b>${fmt(t.kcal)} <small>kcal</small></b><span class="muted">${t.n} comida${t.n === 1 ? '' : 's'}</span></div>
+      ${macroBar(t.pct)}
+      <div class="macros">
+        <div><span class="k"><i style="background:var(--carb)"></i>Carbos</span><b>${fmt(t.carbs)} <small>g</small></b><span class="muted small">${t.pct.carbs}% kcal</span></div>
+        <div><span class="k"><i style="background:var(--prot)"></i>Proteínas</span><b>${fmt(t.prot)} <small>g</small></b><span class="muted small">${t.pct.prot}% kcal</span></div>
+        <div><span class="k"><i style="background:var(--fat)"></i>Grasas</span><b>${fmt(t.fat)} <small>g</small></b><span class="muted small">${t.pct.fat}% kcal</span></div>
+      </div>
+      <p style="margin:14px 0 6px"><span class="muted">Fibra</span> <b>${fmt(t.fiber)} g</b> <span class="muted">· Carga glucémica del día</span> <b>${fmt(t.cg)}</b>${t.ig != null ? ` <span class="muted">· IG promedio</span> <b>${t.ig}</b>` : ''}</p>
+      ${meals.length ? `<ul class="timeline" style="margin-top:6px">${meals.map((m) => `
+        <li class="tl" style="grid-template-columns:52px 46px 1fr auto;align-items:start">
+          <span class="time" style="padding-top:12px">${hhmm(m.t)}</span>
+          ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
+          <span><span class="what">${esc(m.name)}</span>
+            <span class="muted small" style="display:block;margin:2px 0 6px">C ${fmt(m.carbs)} · P ${fmt(m.prot)} · G ${fmt(m.fat)} g · ${fmt(m.kcal)} kcal</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">${glyBadges(m.ig, m.cg ?? 0, true)}</span></span>
+          <span class="amt"><button class="del" data-del="meal:${m.id}" aria-label="Borrar">${ICON.x}</button></span>
+        </li>`).join('')}</ul>` : '<p class="muted center" style="margin:10px 0 0">Sin comidas registradas este día.</p>'}
+    </div>
+    ${weekChart()}
+    <p class="muted small" style="margin:4px 4px 0">Totales de tus registros, no metas nutricionales. IG bajo ≤ 55, medio 56–69, alto ≥ 70. Carga glucémica baja ≤ 10, media 11–19, alta ≥ 20.</p>
   </main>`;
 }
 
@@ -740,6 +820,12 @@ function bind(root) {
     save(); render();
   }));
   root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => action(b.dataset.act)));
+  root.querySelectorAll('[data-dayshift]').forEach((b) => b.addEventListener('click', () => {
+    const next = shiftDay(ui.macroDay || todayStr(), Number(b.dataset.dayshift));
+    if (next > todayStr()) return;
+    ui.macroDay = next; render();
+  }));
+  root.querySelectorAll('[data-day]').forEach((g) => g.addEventListener('click', () => { ui.macroDay = g.dataset.day; render(); }));
 
   // Insulina
   const u = root.querySelector('#ins-units');
@@ -909,18 +995,24 @@ function openMealFlow(mode) {
     <div id="mf"></div>`, { full: true });
   const box = el.querySelector('#mf');
 
-  const totals = () => {
-    const items = st.est?.items || [];
-    const s = (k) => items.reduce((a, i) => a + (Number(i[k]) || 0), 0) * st.mult;
-    return { carbs: Math.round(s('carbohidratos_g')), prot: Math.round(s('proteinas_g')), fat: Math.round(s('grasas_g')), fiber: Math.round(s('fibra_g')), kcal: Math.round(s('kcal')) };
-  };
+  const totals = () => mealTotals(st.est?.items || [], st.mult);
 
   function draw() {
+    if (st.drawing) return;
+    // Quitar el foco primero: el blur dispara «change» (que actualiza el estado) antes de armar el HTML.
+    st.drawing = true;
+    if (box.contains(document.activeElement)) document.activeElement.blur();
+    st.drawing = false;
     let html = '';
     if (mode === 'manual' && !st.est) {
       html = `<div class="card">
         <label class="field"><span>Qué comiste <small>opcional</small></span><input id="m-name" class="input" type="text" maxlength="60" placeholder="ej. Pan con palta" value="${esc(st.name)}"></label>
         <label class="field"><span>Carbohidratos <small>g</small></span><input id="m-carbs" class="input" type="number" inputmode="decimal" min="0" max="500" placeholder="0"></label>
+        <div class="tile-grid" style="margin:0">
+          <label class="field"><span>Proteínas <small>g, opcional</small></span><input id="m-prot" class="input" type="number" inputmode="decimal" min="0" max="300" placeholder="0"></label>
+          <label class="field"><span>Grasas <small>g, opcional</small></span><input id="m-fat" class="input" type="number" inputmode="decimal" min="0" max="300" placeholder="0"></label>
+        </div>
+        <label class="field"><span>Índice glucémico <small>opcional, si lo conoces</small></span><input id="m-ig" class="input" type="number" inputmode="numeric" min="0" max="110" placeholder="—"></label>
         <button class="btn dark block" id="m-go">Continuar</button></div>`;
     } else if (!st.est) {
       html = `<div class="card">
@@ -935,8 +1027,11 @@ function openMealFlow(mode) {
     } else {
       html = resultHtml() + (st.accepted ? bolusHtml() : '');
     }
-    box.innerHTML = html;
-    wire();
+    st.drawing = true;
+    try {
+      box.innerHTML = html;
+      wire();
+    } finally { st.drawing = false; }
   }
 
   function resultHtml() {
@@ -945,25 +1040,35 @@ function openMealFlow(mode) {
     return `<div class="card">
       ${st.image ? `<img src="${st.image.preview}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:18px;margin-bottom:12px">` : ''}
       <div class="row-between"><h2>${isAi ? 'Estimación' : esc(st.name || 'Comida')}</h2>${isAi ? `<span class="badge ${e.confianza}">Confianza ${e.confianza}</span>` : ''}</div>
-      ${isAi ? `<ul class="items" style="margin-top:8px">${e.items.map((it, i) => `
-        <li><div><div class="nm">${esc(it.nombre)}</div><div class="pt">${esc(it.porcion)} · ~${fmt(it.gramos)} g · P ${fmt(it.proteinas_g)} · G ${fmt(it.grasas_g)}</div></div>
-          <label class="cg"><input type="number" inputmode="decimal" min="0" step="1" data-ci="${i}" value="${fmt(it.carbohidratos_g, 1).replace(',', '.')}" aria-label="Carbohidratos de ${esc(it.nombre)}" ${st.accepted ? 'disabled' : ''}></label>
-          ${st.accepted ? '<span></span>' : `<button class="rm" data-rm="${i}" aria-label="Quitar">${ICON.x}</button>`}</li>`).join('')}</ul>
-        ${st.accepted ? '' : `<div class="muted small" style="font-weight:700">Porción comida</div>
+      ${isAi ? `<ul class="items2">${e.items.map((it, i) => { const gl = itemGlycemic(it, st.mult); const dis = st.accepted ? 'disabled' : ''; const v = (x) => String(Math.round((Number(x) || 0) * 10) / 10); return `
+        <li>
+          <div class="row-between" style="align-items:flex-start">
+            <div><div class="nm">${esc(it.nombre)}</div><div class="pt">${esc(it.porcion)}${gl.ig != null ? ` · IG ${gl.ig} · CG ${fmt(gl.cg, 1)}` : ''} · ${fmt((Number(it.kcal) || 0) * st.mult)} kcal</div></div>
+            ${st.accepted ? '' : `<button class="rm" data-rm="${i}" aria-label="Quitar">${ICON.x}</button>`}
+          </div>
+          <div class="it-grid">
+            <label><span>Gramos</span><input type="number" inputmode="decimal" min="0" step="5" data-i="${i}" data-f="gramos" value="${v(it.gramos)}" ${dis}></label>
+            <label><span>Carbos</span><input type="number" inputmode="decimal" min="0" step="1" data-i="${i}" data-f="carbohidratos_g" value="${v(it.carbohidratos_g)}" ${dis}></label>
+            <label><span>Proteínas</span><input type="number" inputmode="decimal" min="0" step="1" data-i="${i}" data-f="proteinas_g" value="${v(it.proteinas_g)}" ${dis}></label>
+            <label><span>Grasas</span><input type="number" inputmode="decimal" min="0" step="1" data-i="${i}" data-f="grasas_g" value="${v(it.grasas_g)}" ${dis}></label>
+          </div>
+        </li>`; }).join('')}</ul>
+        ${st.accepted ? '' : `<div class="muted small" style="font-weight:700;margin-top:6px">Porción comida (multiplica todo)</div>
         <div class="mult">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((m) => `<button class="chip ${st.mult === m ? 'on' : ''}" data-mult="${m}">×${fmt(m, 2)}</button>`).join('')}</div>`}` : ''}
       <div class="macros" style="margin:10px 0">
         <div><span class="k"><i style="background:var(--carb)"></i>Carbos</span><b>${t.carbs} <small>g</small></b></div>
         <div><span class="k"><i style="background:var(--prot)"></i>Proteínas</span><b>${t.prot} <small>g</small></b></div>
         <div><span class="k"><i style="background:var(--fat)"></i>Grasas</span><b>${t.fat} <small>g</small></b></div>
       </div>
-      ${isAi ? `<p class="muted small" style="margin:4px 0">Fibra ${t.fiber} g · ${t.kcal} kcal · Rango probable ${fmt(e.rango_carbohidratos_g.min * st.mult)}–${fmt(e.rango_carbohidratos_g.max * st.mult)} g · Absorción ${esc(e.absorcion)}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 8px">${glyBadges(t.ig, t.cg)}</div>
+      ${isAi ? `<p class="muted small" style="margin:4px 0">Fibra ${t.fiber} g · ${t.kcal} kcal · IG de la comida ponderado por sus carbohidratos · Rango probable ${fmt(e.rango_carbohidratos_g.min * (t.carbs / (st.origCarbs || t.carbs || 1)))}–${fmt(e.rango_carbohidratos_g.max * (t.carbs / (st.origCarbs || t.carbs || 1)))} g · Absorción ${esc(e.absorcion)}</p>
         ${e.notas ? `<p class="small" style="margin:8px 0">${esc(e.notas)}</p>` : ''}
         ${!st.accepted && e.preguntas?.length ? `<div class="q"><b>Para afinar:</b> ${e.preguntas.map(esc).join(' · ')}</div>
           <button class="link" style="margin-top:10px" id="redo">Responder y volver a analizar</button>` : ''}
         ${e.confianza === 'baja' ? '<div class="warn-box">Confianza baja: revisa bien los carbohidratos antes de usarlos.</div>' : ''}
         <p class="muted small">La IA puede equivocarse en varios gramos por plato. Corrige lo que no calce.</p>` : ''}
       ${st.accepted
-        ? `<button class="link" id="unaccept">Editar carbohidratos</button>`
+        ? `<button class="link" id="unaccept">Editar alimentos</button>`
         : `<button class="btn dark block" id="accept-c" style="margin-top:10px">Usar ${t.carbs} g de carbohidratos</button>`}
     </div>`;
   }
@@ -1017,7 +1122,7 @@ function openMealFlow(mode) {
     const tIso = new Date(box.querySelector('#meal-t')?.value || st.when || Date.now()).toISOString();
     const name = mode === 'manual' ? (st.name || 'Comida') : st.est.items.map((i) => i.nombre).join(', ') || 'Comida';
     db.meals.push({
-      id: uid(), t: tIso, name, items: st.est.items, carbs: t.carbs, prot: t.prot, fat: t.fat, fiber: t.fiber, kcal: t.kcal,
+      id: uid(), t: tIso, name, items: st.est.items, carbs: t.carbs, prot: t.prot, fat: t.fat, fiber: t.fiber, kcal: t.kcal, ig: t.ig, cg: t.cg,
       thumb: st.image?.thumb || null, source: mode, mult: st.mult, absorption: st.est.absorcion || 'media',
     });
     if (db.meals.length > 1000) db.meals = db.meals.slice(-1000);
@@ -1033,6 +1138,7 @@ function openMealFlow(mode) {
       });
       if (!st.est.items?.length) { st.error = st.est.notas || 'No se reconoció comida. Prueba con otra foto o descríbela.'; st.est = null; }
       st.mult = 1; st.accepted = false;
+      if (st.est) st.origCarbs = mealTotals(st.est.items).carbs;
     } catch (e) {
       st.error = e.code === 401 ? 'PIN incorrecto.' : e.message;
     } finally { st.loading = false; draw(); }
@@ -1055,11 +1161,23 @@ function openMealFlow(mode) {
       const c = Number(box.querySelector('#m-carbs').value);
       if (!(c >= 0 && c <= 500) || box.querySelector('#m-carbs').value === '') return toast('Ingresa los gramos de carbohidratos.');
       st.name = box.querySelector('#m-name').value.trim();
-      st.est = { items: [{ nombre: st.name || 'Comida', porcion: '', gramos: 0, carbohidratos_g: c, fibra_g: 0, proteinas_g: 0, grasas_g: 0, kcal: c * 4 }] };
+      const pr = Math.max(0, Number(box.querySelector('#m-prot').value) || 0);
+      const ft = Math.max(0, Number(box.querySelector('#m-fat').value) || 0);
+      const ig = Math.min(110, Math.max(0, Number(box.querySelector('#m-ig').value) || 0));
+      st.est = { items: [{ nombre: st.name || 'Comida', porcion: '', gramos: 0, carbohidratos_g: c, fibra_g: 0, proteinas_g: pr, grasas_g: ft, kcal: Math.round(c * 4 + pr * 4 + ft * 9), indice_glucemico: ig }] };
       st.accepted = true; draw();
     });
-    box.querySelectorAll('[data-ci]').forEach((inp) => inp.addEventListener('change', () => {
-      st.est.items[Number(inp.dataset.ci)].carbohidratos_g = Math.max(0, Number(inp.value) || 0); draw();
+    box.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener('change', () => {
+      const i = Number(inp.dataset.i); const f = inp.dataset.f; const val = Math.max(0, Number(inp.value) || 0);
+      const it = st.est.items[i];
+      if (f === 'gramos') st.est.items[i] = scaleItem(it, val);
+      else {
+        const kcalPer = { carbohidratos_g: 4, proteinas_g: 4, grasas_g: 9 }[f];
+        const next = { ...it, [f]: val, kcal: Math.max(0, Math.round((Number(it.kcal) || 0) + (val - (Number(it[f]) || 0)) * kcalPer)) };
+        if (f === 'carbohidratos_g') next.fibra_g = Math.min(Number(it.fibra_g) || 0, val);
+        st.est.items[i] = next;
+      }
+      draw();
     }));
     box.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { st.est.items.splice(Number(b.dataset.rm), 1); draw(); }));
     box.querySelectorAll('[data-mult]').forEach((b) => b.addEventListener('click', () => { st.mult = Number(b.dataset.mult); draw(); }));

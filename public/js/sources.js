@@ -18,6 +18,11 @@ export const SOURCES_HTML = `
 <p class="ref">Bergenstal RM, Beck RW, Close KL, et al. Glucose Management Indicator (GMI): a new term for estimating A1C from continuous glucose monitoring. Diabetes Care. 2018;41(11):2275–2280.</p>
 <hr>
 
+<h3>Índice y carga glucémica</h3>
+<p>Claude estima el índice glucémico (IG, glucosa = 100) de cada alimento tomando como referencia las tablas internacionales, considerando la preparación. El IG de la comida es el promedio de sus alimentos ponderado por los carbohidratos disponibles (carbohidratos menos fibra), y la carga glucémica es IG × carbohidratos disponibles ÷ 100. IG bajo ≤ 55, medio 56–69, alto ≥ 70; carga glucémica baja ≤ 10, media 11–19, alta ≥ 20. Son estimaciones: el IG real cambia según la variedad, la cocción y lo que comes junto.</p>
+<p class="ref">Atkinson FS, Brand-Miller JC, Foster-Powell K, Buyken AE, Goletzke J. International tables of glycemic index and glycemic load values 2021: a systematic review. Am J Clin Nutr. 2021;114(5):1625–1632.</p>
+<hr>
+
 <h3>Insulina activa: la curva de tu insulina</h3>
 <p>La calculadora descuenta la insulina rápida que sigue activa usando el modelo exponencial de insulina de Loop (el mismo de OpenAPS), con pico de 75 min para lispro, aspart y glulisina, y de 55 min para Fiasp y Lyumjev. La duración por defecto es larga (6 h) para no contar de menos la insulina que queda; usa la que te indique tu médico. Con insulina regular (cristalina) la app no calcula. Solo cuenta las dosis que registras aquí.</p>
 <p class="ref">LoopKit. Exponential insulin model (D. Maksimovic, 2017). github.com/LoopKit/Loop</p>
