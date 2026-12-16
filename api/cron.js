@@ -4,6 +4,7 @@ import { readSensor, storeHistory } from '../lib/glucose-source.js';
 import { decideAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
 import { sendToAll } from '../lib/push.js';
 import { forecast, nightRisk, localParts } from '../public/js/forecast.js';
+import { snapshot, resolveNight, fitModel } from '../public/js/learn.js';
 
 /**
  * Lo llama un programador externo (cron-job.org) cada 5 minutos:
@@ -53,6 +54,14 @@ export default async function handler(req, res) {
     await setJSON('alert-last', last);
   }
 
+  // Modelo personal: completa las noches que ya terminaron con lo que marcó el sensor.
+  let nights = await getJSON('nights', []);
+  let changed = false;
+  nights = nights.map((r) => { const x = resolveNight(r, cgm, now); if (x !== r) changed = true; return x; });
+  let model = fitModel(nights);
+  if (changed) { await setJSON('nights', nights); await setJSON('night-model', model); }
+  report.model = { n: model.n, active: model.active };
+
   // Tu noche
   const lp = localParts(now, tz);
   if (prefs.nightOn && lp.hour === Number(prefs.nightHour)) {
@@ -61,8 +70,12 @@ export default async function handler(req, res) {
       const today = lp.date;
       const exToday = state.exercise && localParts(new Date(state.exercise.since || state.exercise.until).getTime(), tz).date === today;
       const flags = state.flags && state.flags.date === today ? state.flags : {};
-      const r = nightRisk({ bg: current, now, cgm, doses: state.doses || [], meals: state.meals || [], settings: state.settings || {}, flags, exerciseModeToday: Boolean(exToday), tz });
-      const { points, ...summary } = r;
+      const r = nightRisk({ bg: current, now, cgm, doses: state.doses || [], meals: state.meals || [], settings: state.settings || {}, flags, exerciseModeToday: Boolean(exToday), tz, model });
+      const { points, rulesPoints, ...summary } = r;
+      if (r.level !== 'sin-datos' && !nights.some((n) => n.date === today)) {
+        nights.push(snapshot({ date: today, t0: now, bg: current.v, rulesPoints, level: r.level, prob: r.prob, personal: r.personal }));
+        await setJSON('nights', nights.slice(-180));
+      }
       await setJSON('night-last', { ...summary, date: today, computedAt: new Date(now).toISOString() });
       await setJSON('night-sent', today);
       if (r.level !== 'sin-datos') {

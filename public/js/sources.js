@@ -36,7 +36,8 @@ export const SOURCES_HTML = `
 
 <h3>Tu noche: cómo se calcula</h3>
 <p>A la hora que elijas (23:00 por defecto) la app proyecta tu glucosa de las próximas 8 h con el mismo modelo de Loop: la insulina rápida que aún está activa, los carbohidratos que faltan por absorberse y la tendencia de los últimos 20 minutos. La basal se asume bien ajustada. Al mínimo pronosticado le suma factores conocidos de hipoglucemia nocturna: ejercicio ese día, alcohol, una baja en las últimas 24 h, acostarse bajo 120 mg/dL, insulina rápida reciente y bajas en tus noches anteriores.</p>
-<p>A diferencia de SmartGluco, que usa un modelo entrenado con datos del estudio REPLACE-BG, GlucoIA usa reglas explicables que no han sido validadas clínicamente. Cada mañana puedes comparar el pronóstico con lo que pasó.</p>
+<p><b>Modelo personal.</b> Cada noche se guarda el pronóstico hora por hora y en la mañana se compara con lo que marcó tu sensor. Con esos errores la app aprende tu patrón nocturno (por ejemplo, si tiendes a bajar de madrugada) y cuánto varía, y con eso corrige el pronóstico y calcula la probabilidad de bajar de 70. Con pocas noches la corrección se acerca a cero, y solo se activa desde 7 noches si, probando cada noche con un modelo que no la vio, se equivoca menos que las reglas. Aprende solo de tus datos y no cambia el cálculo de dosis.</p>
+<p>A diferencia de SmartGluco, que usa un modelo entrenado con datos del estudio REPLACE-BG, GlucoIA no ha sido validada clínicamente.</p>
 <p class="ref">Riddell MC, et al. Lancet Diabetes Endocrinol. 2017;5(5):377–390 (ejercicio). International Hypoglycaemia Study Group. Diabetes Care. 2017;40(1):155–157 (niveles de hipoglucemia). LoopKit, modelo exponencial de insulina.</p>
 <hr>
 

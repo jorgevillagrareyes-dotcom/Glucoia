@@ -3,6 +3,7 @@ import {
   timeInRanges, gmi, coverage, daysWithData,
 } from './bolus.js';
 import { nightRisk, nightSummary, localParts } from './forecast.js';
+import { snapshot, resolveNight, fitModel, mergeNights, MIN_NIGHTS } from './learn.js';
 import { ICON, LOGO } from './icons.js';
 import { SOURCES_HTML } from './sources.js';
 
@@ -20,7 +21,7 @@ const blank = () => ({
   cgm: [], // [{ t, v }] historial acumulado del sensor
   exercise: null, // { pct, since, until }
   nightFlags: null, // { date, exercise, alcohol }
-  nightLog: {}, // { 'YYYY-MM-DD': { level, predMin } } predicción guardada para compararla en la mañana
+  nights: [], // pronóstico de cada noche y lo que pasó (modelo personal, learn.js)
   alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23 },
 });
 
@@ -143,6 +144,7 @@ async function refreshGlucose() {
     const g = await api('/api/glucose');
     ui.glucose = g; ui.gError = '';
     mergeCgm([...(g.history || []), ...(g.stored || [])]);
+    updateNights();
     save();
   } catch (e) {
     if (e.code === 401) { db.pin = ''; save(); return renderLock('El PIN cambió. Ingrésalo de nuevo.'); }
@@ -488,33 +490,77 @@ function prevDate(date) {
   const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
+let modelCache = null;
+function personalModel() {
+  if (!modelCache) modelCache = fitModel(db.nights);
+  return modelCache;
+}
+/** Completa noches terminadas con el sensor y vuelve a ajustar el modelo. */
+function updateNights() {
+  let changed = false;
+  db.nights = db.nights.map((r) => { const x = resolveNight(r, db.cgm); if (x !== r) changed = true; return x; });
+  modelCache = null;
+  return changed;
+}
+async function pullServerNights() {
+  if (ui.server === false || !db.pin) return;
+  try {
+    const r = await api('/api/sync');
+    if (Array.isArray(r.nights) && r.nights.length) { db.nights = mergeNights(r.nights, db.nights); updateNights(); save(); }
+  } catch (e) { if (/Upstash|501/.test(e.message)) ui.server = false; /* sin servidor: se aprende con lo guardado en el teléfono */ }
+}
+
 function currentNight() {
   const now = Date.now();
   const today = localParts(now, TZ).date;
   const exToday = db.exercise && localParts(new Date(db.exercise.since || db.exercise.until).getTime(), TZ).date === today;
   const flags = db.nightFlags?.date === today ? db.nightFlags : {};
-  return nightRisk({ bg: currentBg(), now, cgm: db.cgm, doses: db.doses, meals: db.meals, settings: db.settings, flags, exerciseModeToday: Boolean(exToday), tz: TZ });
+  return nightRisk({ bg: currentBg(), now, cgm: db.cgm, doses: db.doses, meals: db.meals, settings: db.settings, flags, exerciseModeToday: Boolean(exToday), tz: TZ, model: personalModel() });
 }
 const LEVEL_CLS = { bajo: 'lvl-ok', medio: 'lvl-high', alto: 'lvl-low', 'sin-datos': 'lvl-none' };
+const LEVEL_LABEL = { bajo: 'Riesgo bajo', medio: 'Riesgo moderado', alto: 'Riesgo alto' };
 
+/** Guarda el pronóstico de esta noche (una vez, desde la hora de Tu noche) para aprender en la mañana. */
 function rememberNight(r) {
   const lp = localParts(Date.now(), TZ);
-  const key = lp.hour < 5 ? prevDate(lp.date) : lp.date; // la noche pertenece a la tarde en que empezó
-  if (r.level === 'sin-datos' || lp.hour < 21 && lp.hour >= 5) return;
-  const prev = db.nightLog[key];
-  if (prev && prev.level === r.level && prev.predMin === r.predMin) return;
-  db.nightLog[key] = { level: r.level, label: r.label, predMin: r.predMin };
-  const keys = Object.keys(db.nightLog).sort();
-  keys.slice(0, -30).forEach((k) => delete db.nightLog[k]);
+  if (r.level === 'sin-datos' || lp.hour < db.alertPrefs.nightHour) return;
+  if (db.nights.some((n) => n.date === lp.date)) return;
+  const bg = currentBg();
+  db.nights.push(snapshot({ date: lp.date, t0: Date.now(), bg: bg.v, rulesPoints: r.rulesPoints, level: r.level, prob: r.prob, personal: r.personal }));
+  db.nights = db.nights.slice(-180);
+  modelCache = null;
   save();
 }
+
+function learningHtml(compact = false) {
+  const m = personalModel();
+  if (m.n < MIN_NIGHTS) {
+    return `<div class="tag" style="margin-top:${compact ? 10 : 0}px">${ICON.cap} Aprendiendo de ti</div>
+      ${compact ? '' : '<h3 style="margin:12px 0 4px;font-size:22px">Aprendiendo de ti</h3>'}
+      <p class="muted" style="margin:8px 0 0">Llevas ${m.n} ${m.n === 1 ? 'noche' : 'noches'} con datos. ${MIN_NIGHTS - m.n === 1 ? 'Con 1 noche más' : `En ${MIN_NIGHTS - m.n} noches más`} se puede activar tu modelo personal.</p>
+      <div class="progress"><span style="width:${(m.n / MIN_NIGHTS) * 100}%"></span></div>
+      <div class="muted small" style="text-align:right">${m.n} / ${MIN_NIGHTS} noches</div>`;
+  }
+  const stats = `${m.hypoNights ? `Bajas detectadas: ${m.caught} de ${m.hypoNights}. ` : 'Aún no hay noches con bajas. '}Falsas alarmas de riesgo alto: ${m.falseHigh}.`;
+  if (!m.active) {
+    return `<div class="tag">${ICON.cap} Modelo personal en espera</div>
+      <p class="muted" style="margin:8px 0 0">Con tus ${m.n} noches, la corrección personal todavía no predice mejor que las reglas (error medio ${m.maeRules} mg/dL). Sigue aprendiendo cada noche.</p>
+      ${compact ? '' : `<p class="muted small" style="margin:8px 0 0">${stats}</p>`}`;
+  }
+  return `<div class="tag on">${ICON.cap} Modelo personal activo</div>
+    <p class="muted" style="margin:8px 0 0">Aprendido de ${m.n} noches. Error medio del pronóstico: <b style="color:var(--text)">${m.maePersonal} mg/dL</b> (solo reglas: ${m.maeRules}).</p>
+    ${compact ? '' : `<p class="muted small" style="margin:8px 0 0">${stats}</p>
+    <p class="muted small" style="margin:6px 0 0">Tu patrón: a las 4 h la glucosa suele quedar ${fmtSigned(m.corr[3])} mg/dL y a las 8 h ${fmtSigned(m.corr[7])} mg/dL respecto del pronóstico de reglas.</p>`}`;
+}
+const fmtSigned = (x) => `${x > 0 ? '+' : ''}${fmt(x)}`;
 
 function nightCard() {
   const lp = localParts(Date.now(), TZ);
   let body;
   if (lp.hour >= 5 && lp.hour < 13) {
     const last = nightSummary(db.cgm, lp.date, TZ);
-    const pred = db.nightLog[prevDate(lp.date)];
+    const rec = db.nights.find((n) => n.date === prevDate(lp.date));
+    const pred = rec ? { label: LEVEL_LABEL[rec.level] || '', predMin: rec.pred ? Math.min(...rec.pred.filter((v) => v != null)) : null } : null;
     body = last
       ? `<div class="muted" style="font-weight:600;margin-top:10px">Anoche: mínimo <b style="color:var(--text)">${last.min} mg/dL</b> · ${last.below70 ? `<span class="lvl-low">${last.below70} min bajo 70</span>` : 'sin bajas'}</div>
          ${pred ? `<div class="muted small">Pronóstico de anoche: ${esc(pred.label.toLowerCase())}${pred.predMin ? ` (mínimo ${pred.predMin})` : ''}</div>` : ''}`
@@ -529,7 +575,8 @@ function nightCard() {
     body = `<div class="muted" style="font-weight:600;font-size:18px;margin-top:10px">Se calcula a las ${db.alertPrefs.nightHour}:00</div>`;
   }
   return `<button class="card wide-tile" data-act="noche" style="display:block;margin-top:14px">
-    <div class="list-row"><span class="circ">${ICON.moon}</span><h3 class="grow" style="font-size:22px">Tu noche</h3>${ICON.chevron}</div>${body}</button>`;
+    <div class="list-row"><span class="circ">${ICON.moon}</span><h3 class="grow" style="font-size:22px">Tu noche</h3>${ICON.chevron}</div>${body}
+    <div style="margin-top:12px">${learningHtml(true)}</div></button>`;
 }
 
 function forecastSvg(points) {
@@ -569,21 +616,25 @@ function openNightSheet() {
         <span class="pill ${LEVEL_CLS[r.level]}" style="font-size:20px"><i class="dot"></i>${esc(r.label)}</span>
         ${r.predMin ? `<div class="g-big" style="margin-top:14px;align-items:baseline"><span class="g-num" style="font-size:72px">${r.predMin}</span><span class="g-unit">mg/dL</span></div>
           <div class="muted" style="font-weight:600">Mínimo pronosticado${r.predMinAt ? ` · ${hhmm(r.predMinAt)}` : ''}</div>` : ''}
+        ${r.personal ? `<div class="muted" style="font-weight:600;margin-top:4px">Probabilidad de bajar de 70: <b style="color:var(--text)">${Math.round(r.prob * 100)}%</b> · modelo personal</div>` : ''}
         ${r.advice ? `<p style="font-size:17px;margin:12px 0 0">${esc(r.advice)}</p>` : ''}
       </div>
       ${r.points?.length ? `<div class="card" style="padding:14px 10px 6px"><h3 style="margin:0 10px 6px">Pronóstico próximas 8 h</h3>${forecastSvg(r.points)}</div>` : ''}
       <div class="card"><h3 style="margin-bottom:8px">Por qué</h3>
         <ul style="margin:0;padding-left:20px;line-height:1.5">${r.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <div class="card">${learningHtml()}</div>
       <div class="card"><h3>Hoy</h3>
         <label class="check" style="margin-top:12px"><input type="checkbox" data-flag="exercise" ${flags.exercise ? 'checked' : ''}><span>Hice ejercicio (también cuenta si activaste el modo ejercicio)</span></label>
         <label class="check" style="margin:0"><input type="checkbox" data-flag="alcohol" ${flags.alcohol ? 'checked' : ''}><span>Tomé alcohol</span></label>
       </div>
       <div class="card"><h3 style="margin-bottom:6px">Tus últimas noches</h3>
-        ${past.length ? past.map((n) => `<div class="kv" style="padding:12px 0;font-size:16px"><span>${new Date(`${n.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
-          <span>mín <b style="font-size:18px">${n.min}</b> ${n.below70 ? `<small class="lvl-low">· ${n.below70} min bajo 70</small>` : '<small>· sin bajas</small>'}</span></div>`).join('')
+        ${past.length ? past.map((n) => { const rec = db.nights.find((x) => x.date === prevDate(n.date)); return `<div class="kv" style="padding:12px 0;font-size:16px;display:block">
+          <div class="row-between"><span>${new Date(`${n.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
+          <span>mín <b style="font-size:18px">${n.min}</b> ${n.below70 ? `<small class="lvl-low">· ${n.below70} min bajo 70</small>` : '<small>· sin bajas</small>'}</span></div>
+          ${rec ? `<div class="muted small" style="margin-top:2px">Se había pronosticado: ${esc((LEVEL_LABEL[rec.level] || '').toLowerCase())}${rec.prob != null ? ` (${Math.round(rec.prob * 100)}%)` : ''}</div>` : ''}</div>`; }).join('')
           : '<p class="muted small" style="margin:0">Aún no hay noches completas guardadas.</p>'}
       </div>
-      <p class="muted small" style="margin:6px 4px 0">Estimación con reglas y el modelo de insulina y carbohidratos de Loop, a partir de lo que registras aquí. No es un modelo validado clínicamente y no reemplaza las alarmas de tu sensor.</p>`;
+      <p class="muted small" style="margin:6px 4px 0">Estimación con reglas y el modelo de insulina y carbohidratos de Loop, corregida con tus propias noches cuando el modelo personal está activo. No es un modelo validado clínicamente, no cambia el cálculo de dosis y no reemplaza las alarmas de tu sensor.</p>`;
     box.querySelectorAll('[data-flag]').forEach((c) => c.addEventListener('change', () => {
       const cur = db.nightFlags?.date === today ? db.nightFlags : { date: today };
       db.nightFlags = { ...cur, date: today, [c.dataset.flag]: c.checked };
@@ -1068,6 +1119,6 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 
 if (!db.pin) renderLock();
 else {
-  start(); refreshGlucose(); scheduleSync();
+  start(); refreshGlucose(); scheduleSync(); pullServerNights().then(() => { if (!document.querySelector('.sheet')) render(); });
   if (new URLSearchParams(location.search).has('noche')) { history.replaceState(null, '', '/'); openNightSheet(); }
 }

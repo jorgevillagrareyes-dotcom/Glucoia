@@ -17,6 +17,7 @@
  */
 
 import { iobFraction, peakFor, DEFAULT_SETTINGS } from './bolus.js';
+import { personalize } from './learn.js';
 
 const ms = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
 const MIN = 60000;
@@ -142,18 +143,28 @@ export function hypoInLast24h(cgm, nowMs) {
  * @param {{exercise?: boolean, alcohol?: boolean}} [p.flags]  lo que marcaste hoy
  * @param {boolean} [p.exerciseModeToday]
  * @param {string} [p.tz]
+ * @param {object} [p.model]      modelo personal (learn.js); si está activo corrige el pronóstico
  */
-export function nightRisk({ bg, now = Date.now(), cgm = [], doses = [], meals = [], settings = {}, flags = {}, exerciseModeToday = false, tz = 'America/Santiago' }) {
+export function nightRisk({ bg, now = Date.now(), cgm = [], doses = [], meals = [], settings = {}, flags = {}, exerciseModeToday = false, tz = 'America/Santiago', model = null }) {
   const nowMs = ms(now);
   if (!bg || nowMs - ms(bg.t) > 30 * MIN) {
     return { level: 'sin-datos', label: 'Sin datos', reasons: ['No hay una lectura reciente del sensor.'], predMin: null, points: [] };
   }
   const f = forecast({ bg: bg.v, now: nowMs, cgm, doses, meals, settings, horizonMin: 480, stepMin: 10 });
+  const pers = personalize(f.points, nowMs, model);
+  const personal = pers.prob != null;
+  const pts = pers.points;
+  const pMin = pts.reduce((a, p) => (p.v < a.v ? p : a), pts[0]);
   const reasons = [];
   let score = 0;
 
-  if (f.min.v < 70) { score = 2; reasons.push(`El pronóstico baja hasta ${f.min.v} mg/dL durante la noche.`); }
-  else if (f.min.v < 90) { score = 1; reasons.push(`El pronóstico queda cerca del límite (${f.min.v} mg/dL).`); }
+  if (pMin.v < 70) { score = 2; reasons.push(`El pronóstico${personal ? ' personal' : ''} baja hasta ${pMin.v} mg/dL durante la noche.`); }
+  else if (pMin.v < 90) { score = 1; reasons.push(`El pronóstico${personal ? ' personal' : ''} queda cerca del límite (${pMin.v} mg/dL).`); }
+  if (personal) {
+    const pct = Math.round(pers.prob * 100);
+    if (pers.prob >= 0.3) score = Math.max(score, 2); else if (pers.prob >= 0.1) score = Math.max(score, 1);
+    reasons.push(`Según tus ${model.n} noches anteriores, la probabilidad de bajar de 70 es ${pct < 1 ? 'menor a 1' : pct}%.`);
+  }
 
   const iobNow = doses.filter((d) => (!d.kind || d.kind === 'rapid'))
     .reduce((a, d) => a + d.units * iobFraction((nowMs - ms(d.t)) / MIN, settings.diaHours ?? DEFAULT_SETTINGS.diaHours, peakFor({ ...DEFAULT_SETTINGS, ...settings })), 0);
@@ -180,5 +191,8 @@ export function nightRisk({ bg, now = Date.now(), cgm = [], doses = [], meals = 
     medio: 'Hay algunas señales de riesgo. Revisa tu glucosa antes de dormir y ten carbohidratos rápidos a mano.',
     bajo: 'No se ven señales importantes de baja para esta noche. Mantén activadas las alarmas de tu sensor.',
   }[level];
-  return { level, label, advice, reasons, predMin: f.min.v, predMinAt: f.min.t, points: f.points, bedtimeBg: bg.v, iob: Math.round(iobNow * 10) / 10, pastNights: past.length, hypoNights };
+  return {
+    level, label, advice, reasons, predMin: pMin.v, predMinAt: pMin.t, points: pts, rulesPoints: f.points,
+    personal, prob: pers.prob, bedtimeBg: bg.v, iob: Math.round(iobNow * 10) / 10, pastNights: past.length, hypoNights,
+  };
 }

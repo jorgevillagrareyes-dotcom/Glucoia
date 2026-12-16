@@ -1,6 +1,6 @@
 // Service worker: guarda la app para abrir rápido; los datos (/api) siempre van a la red.
-const CACHE = 'glucoia-v2';
-const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/icons/icon-192.png'];
+const CACHE = 'glucoia-v3';
+const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/js/learn.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

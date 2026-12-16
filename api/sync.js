@@ -11,7 +11,9 @@ export default async function handler(req, res) {
   if (!checkPin(req, res)) return;
   res.setHeader('cache-control', 'no-store');
   if (!storeAvailable()) return res.status(501).json({ error: 'Falta conectar Upstash Redis en Vercel.' });
-  if (req.method === 'GET') return res.status(200).json({ state: await getJSON('state', null), night: await getJSON('night-last', null) });
+  if (req.method === 'GET') {
+    return res.status(200).json({ state: await getJSON('state', null), night: await getJSON('night-last', null), nights: await getJSON('nights', []) });
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Usa POST.' });
   const b = req.body || {};
   const now = Date.now();

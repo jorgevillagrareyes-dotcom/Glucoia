@@ -65,7 +65,8 @@ Con Redis conectado, el servidor además guarda 14 días de lecturas del sensor,
 
 - **Pronóstico** al estilo Loop: glucosa actual + inercia de los últimos 20 min (se apaga en 30 min) − sensibilidad × insulina rápida por actuar + (sensibilidad ÷ ratio) × carbohidratos por absorber. Una comida con bolo se absorbe con la curva de la insulina (un bolo exacto queda neutro); sin bolo, absorción lineal de 2, 3 o 4 h según lo que estimó Claude.
 - **Riesgo**: alto si el mínimo pronosticado baja de 70, moderado si baja de 90, y sube un nivel por cada factor: ejercicio ese día, alcohol, baja en las últimas 24 h, acostarse bajo 120, insulina rápida tardía con ≥1 U activa, o bajas en ≥2 de las últimas noches.
-- Son reglas explicables, **no un modelo validado clínicamente** (SmartGluco usa un modelo entrenado con REPLACE-BG).
+- **Modelo personal** (`public/js/learn.js`): cada noche guarda el pronóstico de reglas hora por hora (1–8 h); en la mañana lo compara con el sensor. Corrección por hora = promedio de tus errores encogido hacia 0 (4 noches virtuales); dispersión por hora con un prior de 15 + 7·h mg/dL; probabilidad de baja = P(glucosa < 70) en la hora más baja, suponiendo error normal. Se activa con ≥ 7 noches **solo si** en validación leave-one-out tiene menor error absoluto medio que las reglas. Aprende solo de tus datos y nunca toca el cálculo de dosis.
+- No es un modelo validado clínicamente (SmartGluco usa un modelo entrenado con REPLACE-BG).
 
 ## Probar sin sensor ni API key
 
@@ -86,6 +87,7 @@ api/cron.js           Cada 5 min: sensor → historial → alertas → Tu noche
 lib/alerts.js         Qué alerta mandar y cada cuánto repetirla
 lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
 public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
+public/js/learn.js    Modelo personal de Tu noche (aprende de tus noches)
 lib/librelinkup.js    Cliente LibreLinkUp (login, región, Account-Id, gráfico)
 lib/nutrition.js      Prompt y esquema de Claude (tool use)
 lib/auth.js           Verificación del PIN
