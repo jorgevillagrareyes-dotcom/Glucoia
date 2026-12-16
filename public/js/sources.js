@@ -34,6 +34,16 @@ export const SOURCES_HTML = `
 <p class="ref">Riddell MC, Gallen IW, Smart CE, et al. Exercise management in type 1 diabetes: a consensus statement. Lancet Diabetes Endocrinol. 2017;5(5):377–390.</p>
 <hr>
 
+<h3>Tu noche: cómo se calcula</h3>
+<p>A la hora que elijas (23:00 por defecto) la app proyecta tu glucosa de las próximas 8 h con el mismo modelo de Loop: la insulina rápida que aún está activa, los carbohidratos que faltan por absorberse y la tendencia de los últimos 20 minutos. La basal se asume bien ajustada. Al mínimo pronosticado le suma factores conocidos de hipoglucemia nocturna: ejercicio ese día, alcohol, una baja en las últimas 24 h, acostarse bajo 120 mg/dL, insulina rápida reciente y bajas en tus noches anteriores.</p>
+<p>A diferencia de SmartGluco, que usa un modelo entrenado con datos del estudio REPLACE-BG, GlucoIA usa reglas explicables que no han sido validadas clínicamente. Cada mañana puedes comparar el pronóstico con lo que pasó.</p>
+<p class="ref">Riddell MC, et al. Lancet Diabetes Endocrinol. 2017;5(5):377–390 (ejercicio). International Hypoglycaemia Study Group. Diabetes Care. 2017;40(1):155–157 (niveles de hipoglucemia). LoopKit, modelo exponencial de insulina.</p>
+<hr>
+
+<h3>Notificaciones</h3>
+<p>Un servicio externo consulta el sensor cada 5 minutos y la app te avisa si estás bajo 54 (siempre), bajo tu límite, si el pronóstico baja de tu límite en 30 minutos, si estás sobre tu límite alto o si no llegan lecturas. Pueden atrasarse varios minutos y dependen de internet: no reemplazan las alarmas de la app LibreLink ni de tu lector.</p>
+<hr>
+
 <h3>ADA: Standards of Care in Diabetes</h3>
 <p>Referencia general de la atención de la diabetes; respalda el uso del monitoreo continuo y del tiempo en rango.</p>
 <p class="ref">American Diabetes Association Professional Practice Committee. Standards of Care in Diabetes (edición anual). Diabetes Care, suplemento 1.</p>

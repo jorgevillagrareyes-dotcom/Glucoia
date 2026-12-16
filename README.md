@@ -6,6 +6,8 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 - **Carbohidratos y macros con Claude**: foto del plato o descripción → alimentos, gramos, carbos, proteínas, grasas, fibra, kcal, rango y nivel de confianza. Siempre revisas y aceptas los carbos antes de usarlos.
 - **Calculadora de dosis** con tu ratio, sensibilidad y meta, descontando la insulina activa (modelo exponencial de Loop), con tope de rápida en 6 h, modo ejercicio y bloqueo con glucosa bajo 70.
 - **Registro** de comidas, insulina rápida y basal, y glucosa manual. Tiempo en rango (7 días) y GMI (14 días) a medida que se acumulan datos.
+- **Tu noche**: a las 23:00 proyecta tu glucosa de las próximas 8 h (insulina activa, carbohidratos por absorber y tendencia) y suma factores de riesgo de baja nocturna. En la mañana compara con lo que pasó.
+- **Notificaciones push** en el iPhone: muy baja (<54, siempre), baja, baja prevista en 30 min, alta, sin lecturas y el resultado de Tu noche.
 - **Fuentes clínicas** dentro de la app.
 
 > GlucoIA no es un dispositivo médico. Las estimaciones y dosis son sugerencias: revisa cada dosis y usa los parámetros que te indicó tu equipo tratante.
@@ -15,6 +17,8 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 ```
 iPhone (PWA)  ──PIN──▶  Vercel /api/glucose  ──▶  LibreLinkUp (Abbott)
               ──PIN──▶  Vercel /api/analyze  ──▶  Claude (API de Anthropic)
+              ──PIN──▶  Vercel /api/sync     ──▶  Upstash Redis (indicación, dosis y comidas 48 h, preferencias)
+cron-job.org  ─cada 5 min─▶  /api/cron  ──▶  LibreLinkUp → pronóstico → alertas → Web Push al iPhone
 ```
 
 Tus claves (LibreLinkUp y Anthropic) viven solo en las variables de entorno de Vercel, nunca en el teléfono. Las comidas, dosis e indicación se guardan en el teléfono (localStorage); exporta un respaldo desde Ajustes.
@@ -38,11 +42,37 @@ Tus claves (LibreLinkUp y Anthropic) viven solo en las variables de entorno de V
    Luego **Redeploy**.
 5. **Instalar en el iPhone.** Abre la URL de Vercel en Safari → Compartir → *Agregar a pantalla de inicio*. Entra con tu PIN, ve a **Ratios** e ingresa tu indicación, y acepta el aviso en **Ajustes**.
 
+## Notificaciones y Tu noche (opcional, ≈10 min más)
+
+Las alertas necesitan dos piezas gratis: una base de datos pequeña y un servicio que despierte la app cada 5 minutos.
+
+1. **Base de datos.** En Vercel → tu proyecto → Storage → *Create Database* → **Upstash for Redis** (plan gratis) → conéctala al proyecto. Crea sola las variables `KV_REST_API_URL` y `KV_REST_API_TOKEN`.
+2. **Clave del cron.** Agrega la variable `CRON_SECRET` con un texto largo al azar y haz **Redeploy**.
+3. **Programador.** En [cron-job.org](https://cron-job.org) (gratis) crea un cronjob:
+   - URL: `https://TU-APP.vercel.app/api/cron?key=TU_CRON_SECRET`
+   - Cada 5 minutos.
+4. **En el iPhone** (iOS 16.4 o superior, con la app agregada a la pantalla de inicio): Ajustes → *Activar notificaciones* → permitir → *Enviar una prueba*.
+
+Las claves de notificación (VAPID) se generan solas la primera vez y quedan guardadas en Redis. Si prefieres fijarlas, define `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` y `VAPID_SUBJECT` (`mailto:tu@correo`).
+
+Con Redis conectado, el servidor además guarda 14 días de lecturas del sensor, así que el tiempo en rango, el GMI y "Tus últimas noches" se completan aunque no abras la app.
+
+> Las notificaciones pueden atrasarse algunos minutos y dependen de internet. **No reemplazan las alarmas de la app LibreLink ni de tu lector**: mantenlas activadas.
+
+### Cómo se calcula Tu noche
+
+`public/js/forecast.js` (el mismo código corre en el teléfono y en el servidor):
+
+- **Pronóstico** al estilo Loop: glucosa actual + inercia de los últimos 20 min (se apaga en 30 min) − sensibilidad × insulina rápida por actuar + (sensibilidad ÷ ratio) × carbohidratos por absorber. Una comida con bolo se absorbe con la curva de la insulina (un bolo exacto queda neutro); sin bolo, absorción lineal de 2, 3 o 4 h según lo que estimó Claude.
+- **Riesgo**: alto si el mínimo pronosticado baja de 70, moderado si baja de 90, y sube un nivel por cada factor: ejercicio ese día, alcohol, baja en las últimas 24 h, acostarse bajo 120, insulina rápida tardía con ≥1 U activa, o bajas en ≥2 de las últimas noches.
+- Son reglas explicables, **no un modelo validado clínicamente** (SmartGluco usa un modelo entrenado con REPLACE-BG).
+
 ## Probar sin sensor ni API key
 
 ```bash
-MOCK=1 APP_PIN=1234 npm run dev     # http://localhost:3000, PIN 1234
-npm test                            # tests de la calculadora, IOB, métricas y parser de LibreLinkUp
+MOCK=1 STORE=memory APP_PIN=1234 CRON_SECRET=prueba npm run dev   # http://localhost:3000, PIN 1234
+curl "localhost:3000/api/cron?key=prueba"                          # simula una pasada del cron
+npm test        # calculadora, IOB, pronóstico, Tu noche, alertas y parser de LibreLinkUp
 ```
 
 ## Estructura
@@ -50,6 +80,12 @@ npm test                            # tests de la calculadora, IOB, métricas y 
 ```
 api/glucose.js        LibreLinkUp → glucosa actual + 12 h
 api/analyze.js        Foto/descripción → Claude → JSON nutricional
+api/sync.js           Teléfono → Redis (indicación, dosis, comidas, preferencias)
+api/push.js           Suscripción Web Push, clave pública, prueba
+api/cron.js           Cada 5 min: sensor → historial → alertas → Tu noche
+lib/alerts.js         Qué alerta mandar y cada cuánto repetirla
+lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
+public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
 lib/librelinkup.js    Cliente LibreLinkUp (login, región, Account-Id, gráfico)
 lib/nutrition.js      Prompt y esquema de Claude (tool use)
 lib/auth.js           Verificación del PIN

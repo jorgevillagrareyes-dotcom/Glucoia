@@ -1,4 +1,5 @@
-// Servidor local para probar sin Vercel: `MOCK=1 APP_PIN=1234 npm run dev`
+// Servidor local para probar sin Vercel:
+//   MOCK=1 STORE=memory APP_PIN=1234 CRON_SECRET=prueba npm run dev
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -8,6 +9,9 @@ const root = fileURLToPath(new URL('../public/', import.meta.url));
 const handlers = {
   '/api/glucose': (await import('../api/glucose.js')).default,
   '/api/analyze': (await import('../api/analyze.js')).default,
+  '/api/sync': (await import('../api/sync.js')).default,
+  '/api/push': (await import('../api/push.js')).default,
+  '/api/cron': (await import('../api/cron.js')).default,
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
 

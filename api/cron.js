@@ -1,0 +1,76 @@
+import { timingSafeEqual } from 'node:crypto';
+import { storeAvailable, getJSON, setJSON } from '../lib/store.js';
+import { readSensor, storeHistory } from '../lib/glucose-source.js';
+import { decideAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
+import { sendToAll } from '../lib/push.js';
+import { forecast, nightRisk, localParts } from '../public/js/forecast.js';
+
+/**
+ * Lo llama un programador externo (cron-job.org) cada 5 minutos:
+ *   GET https://TU-APP.vercel.app/api/cron?key=CRON_SECRET
+ * Lee el sensor, guarda el historial, decide alertas y a la hora elegida calcula «Tu noche».
+ */
+function authorized(req) {
+  const secret = process.env.CRON_SECRET || '';
+  if (!secret) return false;
+  const url = new URL(req.url, 'http://x');
+  const given = url.searchParams.get('key') || String(req.headers.authorization || '').replace(/^Bearer /, '');
+  const a = Buffer.from(given); const b = Buffer.from(secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export default async function handler(req, res) {
+  if (!authorized(req)) return res.status(401).json({ error: 'No autorizado.' });
+  if (!storeAvailable()) return res.status(501).json({ error: 'Falta conectar Upstash Redis.' });
+  const now = Date.now();
+  const state = await getJSON('state', {});
+  const prefs = { ...DEFAULT_PREFS, ...(state.prefs || {}) };
+  const tz = state.tz || 'America/Santiago';
+  const report = { alerts: [], night: null };
+
+  let g = null;
+  try { g = await readSensor(); } catch (e) { report.sensorError = e.message; }
+  const cgm = (await storeHistory(g ? [...g.history, ...(g.current ? [g.current] : [])] : []).catch(() => null)) || [];
+  const current = g?.current || (cgm.length ? cgm[cgm.length - 1] : null);
+
+  // Alertas
+  if (current) {
+    const settings = state.settings || {};
+    const f = forecast({ bg: current.v, now: new Date(current.t).getTime(), cgm, doses: state.doses || [], meals: state.meals || [], settings, horizonMin: 30, stepMin: 5 });
+    const predMin30 = f.min ? f.min.v : null;
+    const last = await getJSON('alert-last', {});
+    // Un episodio nuevo vuelve a avisar de inmediato.
+    if (current.v >= prefs.low + 10) { delete last.low; delete last.urgent; }
+    if (predMin30 != null && predMin30 >= prefs.low + 10) delete last.predicted;
+    if (current.v <= prefs.high - 20) delete last.high;
+    if ((now - new Date(current.t).getTime()) / 60000 <= 30) delete last.loss;
+    const alerts = decideAlerts({ now, current, predMin30, trendArrow: g?.current?.arrow || '', prefs, last });
+    for (const a of alerts) {
+      await sendToAll({ title: a.title, body: a.body, tag: a.type, renotify: true, requireInteraction: a.urgency === 'high' }, { urgency: a.urgency, ttl: 900 });
+      last[a.type] = now;
+      report.alerts.push(a.type);
+    }
+    await setJSON('alert-last', last);
+  }
+
+  // Tu noche
+  const lp = localParts(now, tz);
+  if (prefs.nightOn && lp.hour === Number(prefs.nightHour)) {
+    const sentFor = await getJSON('night-sent', null);
+    if (sentFor !== lp.date) {
+      const today = lp.date;
+      const exToday = state.exercise && localParts(new Date(state.exercise.since || state.exercise.until).getTime(), tz).date === today;
+      const flags = state.flags && state.flags.date === today ? state.flags : {};
+      const r = nightRisk({ bg: current, now, cgm, doses: state.doses || [], meals: state.meals || [], settings: state.settings || {}, flags, exerciseModeToday: Boolean(exToday), tz });
+      const { points, ...summary } = r;
+      await setJSON('night-last', { ...summary, date: today, computedAt: new Date(now).toISOString() });
+      await setJSON('night-sent', today);
+      if (r.level !== 'sin-datos') {
+        await sendToAll({ title: `Tu noche: ${r.label.toLowerCase()}`, body: `${r.advice}${r.predMin ? ` Mínimo pronosticado: ${r.predMin} mg/dL.` : ''}`, tag: 'night' }, { urgency: r.level === 'alto' ? 'high' : 'normal', ttl: 3600 });
+      }
+      report.night = r.level;
+    }
+  }
+
+  res.status(200).json({ ok: true, glucose: current?.v ?? null, ...report });
+}
