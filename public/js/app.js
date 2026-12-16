@@ -1,0 +1,830 @@
+import {
+  INSULINS, DEFAULT_SETTINGS, calcBolus, insulinOnBoard, rapidInLast, validateSettings,
+  timeInRanges, gmi, coverage, daysWithData,
+} from './bolus.js';
+import { ICON, LOGO } from './icons.js';
+import { SOURCES_HTML } from './sources.js';
+
+/* ================= Estado y almacenamiento ================= */
+
+const KEY = 'glucoia.v1';
+const blank = () => ({
+  pin: '',
+  settings: { ...DEFAULT_SETTINGS },
+  accepted: false,
+  ratioHistory: [], // [{ t, settings }]
+  meals: [], // [{ id, t, name, items, carbs, prot, fat, fiber, kcal, thumb, source }]
+  doses: [], // [{ id, t, units, kind: 'rapid'|'basal', note }]
+  manualBg: [], // [{ id, t, v }]
+  cgm: [], // [{ t, v }] historial acumulado del sensor
+  exercise: null, // { pct, until }
+});
+
+let db = load();
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!raw) return blank();
+    const b = blank();
+    return { ...b, ...raw, settings: { ...b.settings, ...(raw.settings || {}) } };
+  } catch { return blank(); }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch {
+    // Si se llena, se quitan las miniaturas más antiguas.
+    db.meals.slice(0, -30).forEach((m) => { m.thumb = null; });
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar en el teléfono.'); }
+  }
+}
+
+const ui = { tab: 'diario', heroMode: 'glucosa', glucose: null, gError: '', loading: false };
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+/* ================= Utilidades ================= */
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 0) => (Number(n) || 0).toLocaleString('es-CL', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const hhmm = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+const isToday = (t) => new Date(t).toDateString() === new Date().toDateString();
+const minsAgo = (t) => (Date.now() - new Date(t).getTime()) / 60000;
+function ago(t) {
+  const m = Math.round(minsAgo(t));
+  if (m < 1) return 'recién';
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `hace ${h} h` : new Date(t).toLocaleDateString('es-CL');
+}
+function localInputValue(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function level(v) {
+  if (v == null) return { cls: 'lvl-none', label: 'Sin datos' };
+  if (v < 54) return { cls: 'lvl-low', label: 'Muy baja' };
+  if (v < 70) return { cls: 'lvl-low', label: 'Baja' };
+  if (v <= 180) return { cls: 'lvl-ok', label: 'En rango' };
+  if (v <= 250) return { cls: 'lvl-high', label: 'Alta' };
+  return { cls: 'lvl-vhigh', label: 'Muy alta' };
+}
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+/* ================= API ================= */
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', 'x-app-pin': db.pin, ...(opts.headers || {}) },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 401) { const e = new Error(body.error || 'PIN incorrecto.'); e.code = 401; throw e; }
+  if (!r.ok) throw new Error(body.error || `Error ${r.status}`);
+  return body;
+}
+
+/** Lectura actual: la más reciente entre el sensor y las manuales. */
+function currentBg() {
+  const s = ui.glucose?.current ? { ...ui.glucose.current, source: 'FreeStyle Libre' } : null;
+  const m = [...db.manualBg].sort((a, b) => b.t.localeCompare(a.t))[0];
+  const mm = m ? { t: m.t, v: m.v, trend: null, arrow: '', trendLabel: '', source: 'Manual' } : null;
+  if (s && mm) return new Date(mm.t) > new Date(s.t) ? mm : s;
+  return s || mm;
+}
+
+function mergeCgm(points) {
+  const seen = new Set(db.cgm.map((p) => p.t));
+  for (const p of points) if (!seen.has(p.t)) db.cgm.push(p);
+  const cutoff = Date.now() - 90 * 86400000;
+  db.cgm = db.cgm.filter((p) => new Date(p.t).getTime() >= cutoff).sort((a, b) => a.t.localeCompare(b.t));
+}
+
+async function refreshGlucose() {
+  ui.loading = true; paintRefresh();
+  try {
+    const g = await api('/api/glucose');
+    ui.glucose = g; ui.gError = '';
+    mergeCgm(g.history || []);
+    save();
+  } catch (e) {
+    if (e.code === 401) { db.pin = ''; save(); return renderLock('El PIN cambió. Ingrésalo de nuevo.'); }
+    ui.gError = e.message;
+  } finally {
+    ui.loading = false;
+    if (!document.querySelector('.sheet')) render(); else paintRefresh();
+  }
+}
+function paintRefresh() { const b = $('#refresh'); if (b) b.classList.toggle('spin', ui.loading); }
+
+/* ================= Derivados ================= */
+
+const exercisePct = () => (db.exercise && new Date(db.exercise.until) > new Date() ? db.exercise.pct : 0);
+const iobNow = () => insulinOnBoard(db.doses, Date.now(), db.settings);
+const hasRatios = () => validateSettings(db.settings).length === 0;
+function todayTotals() {
+  const meals = db.meals.filter((m) => isToday(m.t));
+  const s = (k) => meals.reduce((a, m) => a + (Number(m[k]) || 0), 0);
+  return { n: meals.length, carbs: s('carbs'), prot: s('prot'), fat: s('fat'), kcal: s('kcal') };
+}
+
+/* ================= Render principal ================= */
+
+const TABS = [
+  ['diario', 'Diario', ICON.book],
+  ['comidas', 'Comidas', ICON.utensils],
+  ['insulina', 'Insulina', ICON.pen],
+  ['ratios', 'Ratios', ICON.divide],
+  ['ajustes', 'Ajustes', ICON.gear],
+];
+
+function render() {
+  const root = $('#root');
+  const screens = { diario: screenDiario, comidas: screenComidas, insulina: screenInsulina, ratios: screenRatios, ajustes: screenAjustes };
+  root.innerHTML = screens[ui.tab]() + `
+    <nav class="tabbar">${TABS.map(([k, l, i]) => `
+      <button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="pillicon">${i}</span>${l}</button>`).join('')}
+    </nav>`;
+  root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }));
+  bind(root);
+}
+
+function head(title, sub, right = '') {
+  return `<header class="head">${LOGO}<div class="head-title"><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${right}</header>`;
+}
+
+/* ---------- Diario ---------- */
+
+function screenDiario() {
+  const bg = currentBg();
+  const lv = level(bg?.v);
+  const tt = todayTotals();
+  const iob = iobNow();
+  const lastIns = [...db.doses].filter((d) => d.kind === 'rapid').sort((a, b) => b.t.localeCompare(a.t))[0];
+  const ex = exercisePct();
+
+  const hero = ui.heroMode === 'glucosa'
+    ? `<div class="card" style="padding:14px 10px 6px"><div class="chart">${chartSvg()}</div></div>`
+    : macrosBlock(tt);
+
+  return `<main class="screen">
+    ${head('Diario', hasRatios() ? 'Con ratio ingresado' : 'Sin ratio ingresado',
+      `<button class="round-btn ${ui.loading ? 'spin' : ''}" id="refresh" aria-label="Actualizar">${ICON.refresh}</button>`)}
+
+    <div class="g-row"><span class="g-label">Glucosa</span><span class="pill ${lv.cls}"><i class="dot"></i>${lv.label}</span></div>
+    <div class="g-big ${lv.cls}">
+      <span class="g-num">${bg ? bg.v : '—'}</span>
+      <div class="g-side"><span class="g-unit">mg/dL</span>
+        ${bg?.arrow ? `<span class="g-trend"><span class="arr ${lv.cls}">${bg.arrow}</span>${esc(bg.trendLabel.toLowerCase())}</span>` : ''}
+      </div>
+    </div>
+    <div class="g-source">${bg ? `${esc(bg.source)} · ${ago(bg.t)}` : 'Esperando lectura…'}</div>
+    ${ui.gError ? `<p class="error">${esc(ui.gError)}</p>` : ''}
+    ${bg && bg.v < 70 ? `<div class="block-box" style="margin-top:12px">Glucosa baja. Sigue tu plan para hipoglucemia y vuelve a medir.</div>` : ''}
+    ${ui.glucose?.mock ? '<p class="muted small">Datos simulados (modo de prueba).</p>' : ''}
+
+    <div class="row-between" style="margin:18px 0 14px">
+      <div class="seg"><button data-hero="glucosa" class="${ui.heroMode === 'glucosa' ? 'on' : ''}">Glucosa</button><button data-hero="macros" class="${ui.heroMode === 'macros' ? 'on' : ''}">Macros</button></div>
+      <button class="link" data-tab="comidas">Ver comidas ${ICON.chevron}</button>
+    </div>
+    ${hero}
+
+    <div class="stats-grid card">
+      <div><div class="muted small">Insulina activa</div><div class="stat-big">${fmt(iob, 1)} <small style="font-size:18px">U</small></div></div>
+      <div><div class="muted small">Última rápida</div><div class="stat-big" style="font-size:22px;padding-top:8px">${lastIns ? `${hhmm(lastIns.t)} · ${fmt(lastIns.units, 1)} U` : '—'}</div></div>
+    </div>
+
+    <div class="section-title"><h2>Hoy <span class="muted small" style="font-weight:600">${timelineToday().length} registros</span></h2></div>
+    <div class="card">${timelineHtml(timelineToday())}</div>
+
+    <div class="section-title"><h2>Tus números</h2></div>
+    ${numbersCard()}
+
+    <div class="card">
+      <div class="list-row">
+        <span class="circ">${ICON.run}</span>
+        <div class="grow"><h3>Modo ejercicio</h3>${ex ? `<div class="muted small">Dosis −${ex}% hasta ${hhmm(db.exercise.until)}</div>` : ''}</div>
+        <span class="tag ${ex ? 'on' : ''}"><i class="dot" style="width:8px;height:8px"></i>${ex ? 'Activo' : 'Inactivo'}</span>
+      </div>
+      <div class="chips" style="margin:14px 0 0">
+        ${[25, 50, 75].map((p) => `<button class="chip ${ex === p ? 'on' : ''}" data-ex="${p}">−${p}%</button>`).join('')}
+        ${ex ? '<button class="chip" data-ex="0">Apagar</button>' : ''}
+      </div>
+      <p class="muted small" style="margin:10px 0 0">Reduce la dosis de comida y corrección por 2 h. −25% actividad leve, −50% moderada, −75% intensa (Riddell 2017).</p>
+    </div>
+  </main>
+  <div class="actions-bar">
+    <button class="btn soft" data-act="glucosa">Registrar glucosa</button>
+    <button class="btn dark" data-act="comida">${ICON.plus} Registrar comida</button>
+  </div>`;
+}
+
+function macrosBlock(tt) {
+  const tot = tt.carbs * 4 + tt.prot * 4 + tt.fat * 9 || 1;
+  return `<div class="card">
+    <div class="kcal"><b>${fmt(tt.kcal)} <small>kcal</small></b><span class="muted">Hoy · ${tt.n} comida${tt.n === 1 ? '' : 's'}</span></div>
+    <div class="macro-bar">
+      <span style="width:${(tt.carbs * 4 / tot) * 100}%;background:var(--carb)"></span>
+      <span style="width:${(tt.prot * 4 / tot) * 100}%;background:var(--prot)"></span>
+      <span style="width:${(tt.fat * 9 / tot) * 100}%;background:var(--fat)"></span>
+    </div>
+    <div class="macros">
+      <div><span class="k"><i style="background:var(--carb)"></i>Carbohidratos</span><b>${fmt(tt.carbs)} <small>g</small></b></div>
+      <div><span class="k"><i style="background:var(--prot)"></i>Proteínas</span><b>${fmt(tt.prot)} <small>g</small></b></div>
+      <div><span class="k"><i style="background:var(--fat)"></i>Grasas</span><b>${fmt(tt.fat)} <small>g</small></b></div>
+    </div>
+    <p class="muted small" style="margin:12px 0 0">Totales de tus registros de hoy. No son metas nutricionales.</p>
+  </div>`;
+}
+
+function numbersCard() {
+  const now = Date.now();
+  const last24 = db.cgm.filter((p) => now - new Date(p.t).getTime() < 86400000);
+  const mean24 = last24.length ? last24.reduce((a, p) => a + p.v, 0) / last24.length : null;
+  const last14 = db.cgm.filter((p) => now - new Date(p.t).getTime() < 14 * 86400000);
+  const last7 = db.cgm.filter((p) => now - new Date(p.t).getTime() < 7 * 86400000);
+  const d7 = Math.min(7, daysWithData(last7));
+  const d14 = Math.min(14, daysWithData(last14));
+  const tirOk = d7 >= 7 && coverage(db.cgm, 7) >= 0.7;
+  const gmiOk = d14 >= 14 && coverage(db.cgm, 14) >= 0.7;
+  const tir = tirOk ? timeInRanges(last7) : null;
+  const mean14 = last14.length ? last14.reduce((a, p) => a + p.v, 0) / last14.length : 0;
+
+  return `<div class="card">
+    ${tir ? `
+      <div class="row-between"><div><div class="stat-big lvl-ok">${fmt(tir.inRange)}%</div><div class="muted small">En rango 70–180 · 7 días</div></div></div>
+      <div class="tir-bar">
+        <span style="width:${tir.vlow}%;background:#a11d1d"></span><span style="width:${tir.low}%;background:var(--low)"></span>
+        <span style="width:${tir.inRange}%;background:var(--ok)"></span><span style="width:${tir.high}%;background:var(--high)"></span>
+        <span style="width:${tir.vhigh}%;background:var(--vhigh)"></span>
+      </div>
+      <div class="muted small">Bajo 54: ${fmt(tir.vlow, 1)}% · 54–69: ${fmt(tir.low, 1)}% · 181–250: ${fmt(tir.high, 1)}% · &gt;250: ${fmt(tir.vhigh, 1)}%</div>`
+    : `<div class="row-between"><div class="stat-big">—</div><div><b>En rango</b><div class="muted small">${d7} / 7 días</div></div></div>
+       <div class="progress"><span style="width:${(d7 / 7) * 100}%"></span></div>`}
+    <p style="margin:14px 0 4px"><span class="muted">Promedio</span> <b>${mean24 ? `${fmt(mean24)} mg/dL` : '—'}</b> <span class="muted">· 24 h</span></p>
+    <p style="margin:0"><span class="muted">GMI</span> <b>${gmiOk ? `${fmt(gmi(mean14), 1)}%` : '—'}</b> <span class="muted">${gmiOk ? '· 14 días' : `· Calculando · ${d14}/14 días`}</span></p>
+    <p class="muted small" style="margin:10px 0 0">El historial se guarda en este teléfono cada vez que abres la app (LibreLinkUp entrega solo las últimas 12 h).</p>
+  </div>`;
+}
+
+function timelineToday() {
+  const ev = [
+    ...db.meals.filter((m) => isToday(m.t)).map((m) => ({ type: 'meal', t: m.t, id: m.id, what: m.name, amt: `${fmt(m.carbs)} <small>g</small>` })),
+    ...db.doses.filter((d) => isToday(d.t)).map((d) => ({ type: 'ins', t: d.t, id: d.id, what: d.kind === 'basal' ? `Insulina basal${db.settings.basalName ? ` · ${esc(db.settings.basalName)}` : ''}` : 'Insulina rápida', amt: `${fmt(d.units, 1)} <small>U</small>` })),
+    ...db.manualBg.filter((g) => isToday(g.t)).map((g) => ({ type: 'bg', t: g.t, id: g.id, what: 'Glucosa manual', amt: `${g.v} <small>mg/dL</small>` })),
+  ];
+  return ev.sort((a, b) => b.t.localeCompare(a.t));
+}
+
+function timelineHtml(ev, withDelete = false) {
+  if (!ev.length) return '<p class="muted center" style="margin:6px 0">Aún no hay registros.</p>';
+  const icon = { meal: ICON.utensils, ins: ICON.pen, bg: ICON.drop };
+  const cls = { meal: '', ins: 'ins', bg: 'bg' };
+  return `<ul class="timeline">${ev.map((e) => `
+    <li class="tl"><span class="time">${hhmm(e.t)}</span><span class="ic ${cls[e.type]}">${icon[e.type]}</span>
+      <span class="what">${esc(e.what)}</span>
+      <span class="amt">${e.amt}${withDelete ? ` <button class="del" data-del="${e.type}:${e.id}" aria-label="Borrar">${ICON.x}</button>` : ''}</span></li>`).join('')}</ul>`;
+}
+
+function chartSvg() {
+  const W = 340, H = 170, L = 28, R = 8, T = 8, B = 22;
+  const now = Date.now(), from = now - 12 * 3600000;
+  const pts = db.cgm.filter((p) => new Date(p.t).getTime() >= from);
+  if (!pts.length) return '<p class="muted center">Sin datos del sensor todavía.</p>';
+  const x = (t) => L + ((new Date(t).getTime() - from) / (now - from)) * (W - L - R);
+  const y = (v) => T + (1 - (Math.min(Math.max(v, 40), 320) - 40) / 280) * (H - T - B);
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const hours = [];
+  for (let h = 0; h <= 12; h += 3) {
+    const t = from + h * 3600000;
+    hours.push(`<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/><text class="lbl" x="${x(t)}" y="${H - 6}" text-anchor="middle">${hhmm(t)}</text>`);
+  }
+  const meals = db.meals.filter((m) => new Date(m.t).getTime() >= from).map((m) => `<circle class="m-meal" cx="${x(m.t)}" cy="${H - B - 5}" r="4"/>`).join('');
+  const ins = db.doses.filter((d) => d.kind === 'rapid' && new Date(d.t).getTime() >= from).map((d) => `<rect class="m-ins" x="${x(d.t) - 3}" y="${T + 2}" width="6" height="6" rx="1.5"/>`).join('');
+  const last = pts[pts.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Glucosa últimas 12 horas">
+    <rect class="band" x="${L}" y="${y(180)}" width="${W - L - R}" height="${y(70) - y(180)}" rx="4"/>
+    ${hours.join('')}
+    ${[70, 180, 250].map((v) => `<text class="lbl" x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join('')}
+    <path class="line" d="${path}"/>
+    <circle cx="${x(last.t)}" cy="${y(last.v)}" r="5" fill="var(--navy)" stroke="#fff" stroke-width="2"/>
+    ${meals}${ins}
+  </svg>
+  <div class="muted small" style="display:flex;gap:16px;justify-content:center;padding-top:4px">
+    <span><svg width="10" height="10"><circle cx="5" cy="5" r="4" fill="var(--carb)"/></svg> Comida</span>
+    <span><svg width="10" height="10"><rect x="1" y="1" width="8" height="8" rx="2" fill="var(--navy)"/></svg> Insulina rápida</span>
+  </div>`;
+}
+
+/* ---------- Comidas ---------- */
+
+function screenComidas() {
+  const tt = todayTotals();
+  const recent = db.meals.slice().sort((a, b) => b.t.localeCompare(a.t)).slice(0, 30);
+  return `<main class="screen no-actions">
+    ${head('Comidas')}
+    <div class="muted" style="font-size:20px;font-weight:600">Hoy</div>
+    <div class="big-carbs"><b>${fmt(tt.carbs)}</b><span>g de carbohidratos</span></div>
+    <div class="muted" style="font-size:18px;font-weight:600;margin-bottom:24px">${tt.n} comida${tt.n === 1 ? '' : 's'}</div>
+
+    <h2 style="margin-bottom:14px">Registrar comida</h2>
+    <button class="hero-action" data-act="foto"><span class="ico">${ICON.camera}</span><span style="flex:1"><b>Foto con IA</b><span>Saca una foto a tu plato</span></span>${ICON.chevron}</button>
+    <div class="tile-grid">
+      <button class="tile" data-act="describir"><span class="circ">${ICON.pencil}</span><b>Describir con IA</b><span>Escribe lo que comiste</span></button>
+      <button class="tile" data-act="manual"><span class="circ">${ICON.plusCircle}</span><b>Ya sé los carbos</b><span>Escribe los gramos</span></button>
+    </div>
+
+    <div class="section-title"><h2>Historial</h2></div>
+    <div class="card">${recent.length ? `<ul class="timeline">${recent.map((m) => `
+      <li class="tl" style="grid-template-columns:58px 46px 1fr auto">
+        <span class="time">${isToday(m.t) ? hhmm(m.t) : new Date(m.t).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' })}</span>
+        ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
+        <span class="what">${esc(m.name)}<br><span class="muted small">P ${fmt(m.prot)} g · G ${fmt(m.fat)} g · ${fmt(m.kcal)} kcal</span></span>
+        <span class="amt">${fmt(m.carbs)} <small>g</small> <button class="del" data-del="meal:${m.id}" aria-label="Borrar">${ICON.x}</button></span>
+      </li>`).join('')}</ul>` : '<p class="muted center">Aún no registras comidas.</p>'}</div>
+  </main>`;
+}
+
+/* ---------- Insulina ---------- */
+
+const insState = { units: '', kind: 'rapid', when: null };
+
+function screenInsulina() {
+  const rapidName = INSULINS[db.settings.insulin]?.name.split(' (')[0] || 'Rápida';
+  const doses = db.doses.slice().sort((a, b) => b.t.localeCompare(a.t)).slice(0, 20);
+  const valid = Number(insState.units) > 0 && insState.kind;
+  return `<main class="screen no-actions">
+    ${head('Insulina', 'Registra la insulina que te pusiste.')}
+    <div class="muted" style="font-weight:600;font-size:18px">Unidades</div>
+    <div class="units-row">
+      <label class="units-input"><input id="ins-units" type="number" inputmode="decimal" step="${db.settings.step}" min="0" max="100" placeholder="0" value="${esc(insState.units)}"><span>U</span></label>
+      <div class="stepper"><button data-step="-1" aria-label="Menos">−</button><button data-step="1" aria-label="Más">+</button></div>
+    </div>
+    <div class="chips"><button class="chip" data-add="1">+1 U</button><button class="chip" data-add="5">+5 U</button></div>
+
+    <div class="card" style="border-radius:32px">
+      <h3 class="muted" style="margin-bottom:12px">Tipo de insulina</h3>
+      <div class="radio-cards">
+        <button class="radio-card ${insState.kind === 'rapid' ? 'on' : ''}" data-kind="rapid"><span class="rb"></span><span><b>Rápida</b><span class="muted">${esc(rapidName)}</span></span></button>
+        <button class="radio-card ${insState.kind === 'basal' ? 'on' : ''}" data-kind="basal"><span class="rb"></span><span><b>Basal</b><span class="muted">${esc(db.settings.basalName || 'Basal')}</span></span></button>
+      </div>
+      <button class="link" style="margin:16px 4px 0" data-tab="ratios">Cambiar insulina</button>
+      <div class="when">${ICON.clock}<span class="when-label">Cuándo</span>
+        <div class="grow"><input id="ins-when" type="datetime-local" value="${insState.when || localInputValue()}"></div></div>
+      <p class="muted center">${valid ? '' : 'Elige el tipo y escribe las unidades.'}</p>
+      <button class="btn dark block" id="ins-save" ${valid ? '' : 'disabled'}>Guardar</button>
+    </div>
+
+    <div class="section-title"><h2>Últimas dosis</h2></div>
+    <div class="card">${doses.length ? timelineHtml(doses.map((d) => ({ type: 'ins', t: d.t, id: d.id, what: `${d.kind === 'basal' ? 'Basal' : 'Rápida'}${isToday(d.t) ? '' : ` · ${new Date(d.t).toLocaleDateString('es-CL')}`}${d.note ? ` · ${d.note}` : ''}`, amt: `${fmt(d.units, 1)} <small>U</small>` })), true) : '<p class="muted center">Sin dosis registradas.</p>'}</div>
+  </main>`;
+}
+
+/* ---------- Ratios ---------- */
+
+function screenRatios() {
+  const s = db.settings;
+  const since = db.ratioHistory.length ? new Date(db.ratioHistory[db.ratioHistory.length - 1].t) : null;
+  const ins = INSULINS[s.insulin];
+  return `<main class="screen no-actions">
+    ${head('Tus ratios', '', `<button class="round-btn" data-act="fuentes" aria-label="Fuentes">${ICON.help}</button>`)}
+    ${hasRatios() ? `
+      <span class="pill" style="color:var(--green)">${ICON.steth} Con la indicación que ingresaste</span>
+      ${since ? `<div class="muted" style="font-weight:600;font-size:18px;margin:10px 0 18px">Rige desde el ${since.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}</div>` : ''}
+      <div class="muted" style="font-weight:600;font-size:18px">Tu ratio · todo el día</div>
+      <div class="ratio-big"><b>${fmt(s.icr, 1)}</b><span>g por 1 U</span></div>`
+    : `<div class="info-box" style="margin-bottom:16px">${ICON.info}<span>Ingresa la indicación que te dio tu médico para que la app pueda calcular dosis.</span></div>`}
+
+    <div class="card" style="border-radius:32px;margin-top:18px">
+      <h3 class="muted">Corrección e insulina</h3>
+      <div class="kv"><span>Sensibilidad</span><span>${s.isf ? `<b>${fmt(s.isf)}</b> <small>mg/dL por 1 U</small>` : '—'}</span></div>
+      <div class="kv"><span>Meta de glucosa</span><span><b>${fmt(s.target)}</b> <small>mg/dL</small></span></div>
+      <div class="kv"><span>Insulina rápida</span><b>${esc(ins?.name.split(' (')[0] || '—')} · ${fmt(s.diaHours, 1)} h</b></div>
+      <div class="kv"><span>Tu lápiz marca de a</span><span><b>${fmt(s.step, 1)}</b> <small>U</small></span></div>
+      <div class="kv"><span>Máximo de rápida en 6 h</span><span><b>${fmt(s.maxRapid6h)}</b> <small>U</small></span></div>
+      ${s.basalName ? `<div class="kv"><span>Basal</span><b>${esc(s.basalName)}</b></div>` : ''}
+      <button class="btn block" style="margin-top:16px" data-act="editar-ratios">${hasRatios() ? 'Cambiar mi indicación' : 'Ingresar mi indicación'}</button>
+      ${db.ratioHistory.length > 1 ? `<details style="margin-top:14px"><summary class="link" style="justify-content:center;width:100%">Ver historial de indicaciones</summary>
+        ${db.ratioHistory.slice().reverse().map((h) => `<p class="small" style="margin:10px 0 0"><b>${new Date(h.t).toLocaleDateString('es-CL')}</b> · ratio ${fmt(h.settings.icr, 1)} g/U · sensibilidad ${fmt(h.settings.isf)} · meta ${fmt(h.settings.target)}</p>`).join('')}
+      </details>` : ''}
+    </div>
+
+    <h3 class="muted" style="margin:22px 4px 12px">También</h3>
+    <button class="wide-tile" data-act="fuentes"><span class="circ" style="width:54px;height:54px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center">${ICON.clipboard}</span>
+      <span style="flex:1"><b style="font-size:19px">Fuentes clínicas</b><br><span class="muted">En qué se basan los cálculos</span></span>${ICON.chevron}</button>
+  </main>`;
+}
+
+/* ---------- Ajustes ---------- */
+
+function screenAjustes() {
+  return `<main class="screen no-actions">
+    ${head('Ajustes')}
+    <div class="card">
+      <h3 style="margin-bottom:10px">Aviso</h3>
+      <label class="check"><input type="checkbox" id="accept" ${db.accepted ? 'checked' : ''}>
+        <span>Entiendo que GlucoIA no es un dispositivo médico: los carbohidratos que estima Claude y las dosis que calcula son sugerencias que pueden equivocarse, y reviso cada dosis antes de ponérmela.</span></label>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:6px">Conexión</h3>
+      <p class="muted small" style="margin:0 0 14px">${ui.glucose ? (ui.glucose.mock ? 'Modo de prueba (datos simulados).' : 'FreeStyle Libre conectado vía LibreLinkUp.') : esc(ui.gError || 'Sin conexión con LibreLinkUp todavía.')}</p>
+      <button class="btn block" data-act="cambiar-pin">Cambiar PIN</button>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:12px">Tus datos</h3>
+      <p class="muted small" style="margin:0 0 14px">Todo se guarda solo en este teléfono. Exporta un respaldo de vez en cuando.</p>
+      <button class="btn block" data-act="exportar">Exportar respaldo (JSON)</button>
+      <label class="btn block" style="display:block;text-align:center;margin-top:10px">Importar respaldo<input type="file" id="import" accept="application/json" hidden></label>
+      <button class="btn block danger" style="margin-top:10px" data-act="borrar">Borrar todo</button>
+    </div>
+    <button class="wide-tile" data-act="fuentes"><span style="flex:1"><b style="font-size:19px">Fuentes clínicas</b></span>${ICON.chevron}</button>
+    <p class="muted small center" style="margin-top:20px">GlucoIA 0.1 · estimaciones con Claude de Anthropic</p>
+  </main>`;
+}
+
+/* ================= Eventos ================= */
+
+function bind(root) {
+  root.querySelector('#refresh')?.addEventListener('click', refreshGlucose);
+  root.querySelectorAll('[data-hero]').forEach((b) => b.addEventListener('click', () => { ui.heroMode = b.dataset.hero; render(); }));
+  root.querySelectorAll('[data-ex]').forEach((b) => b.addEventListener('click', () => {
+    const p = Number(b.dataset.ex);
+    db.exercise = p ? { pct: p, until: new Date(Date.now() + 2 * 3600000).toISOString() } : null;
+    save(); render(); toast(p ? `Modo ejercicio −${p}% por 2 h` : 'Modo ejercicio apagado');
+  }));
+  root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+    const [type, id] = b.dataset.del.split(':');
+    if (!confirm('¿Borrar este registro?')) return;
+    if (type === 'meal') db.meals = db.meals.filter((m) => m.id !== id);
+    if (type === 'ins') db.doses = db.doses.filter((d) => d.id !== id);
+    if (type === 'bg') db.manualBg = db.manualBg.filter((g) => g.id !== id);
+    save(); render();
+  }));
+  root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => action(b.dataset.act)));
+
+  // Insulina
+  const u = root.querySelector('#ins-units');
+  if (u) {
+    const setU = (v) => { insState.units = v > 0 ? String(Math.round(v * 10) / 10) : ''; render(); };
+    u.addEventListener('input', () => { insState.units = u.value; const sv = root.querySelector('#ins-save'); sv.disabled = !(Number(u.value) > 0); });
+    root.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => setU((Number(insState.units) || 0) + Number(b.dataset.step) * db.settings.step)));
+    root.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => setU((Number(insState.units) || 0) + Number(b.dataset.add))));
+    root.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { insState.kind = b.dataset.kind; render(); }));
+    root.querySelector('#ins-when').addEventListener('change', (e) => { insState.when = e.target.value; });
+    root.querySelector('#ins-save').addEventListener('click', () => {
+      const units = Number(insState.units);
+      const t = new Date(root.querySelector('#ins-when').value || Date.now()).toISOString();
+      if (!(units > 0 && units <= 100)) return toast('Unidades inválidas.');
+      db.doses.push({ id: uid(), t, units, kind: insState.kind });
+      save(); insState.units = ''; insState.when = null; render(); toast(`Guardado: ${fmt(units, 1)} U`);
+    });
+  }
+
+  // Ajustes
+  root.querySelector('#accept')?.addEventListener('change', (e) => { db.accepted = e.target.checked; save(); });
+  root.querySelector('#import')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!data || !Array.isArray(data.meals)) throw new Error();
+      const pin = db.pin; db = { ...blank(), ...data, pin }; save(); render(); toast('Respaldo importado');
+    } catch { toast('Archivo inválido.'); }
+  });
+}
+
+function action(a) {
+  switch (a) {
+    case 'comida': case 'foto': return openMealFlow('foto');
+    case 'describir': return openMealFlow('describir');
+    case 'manual': return openMealFlow('manual');
+    case 'glucosa': return openGlucoseSheet();
+    case 'editar-ratios': return openRatiosSheet();
+    case 'fuentes': return openSources();
+    case 'cambiar-pin': db.pin = ''; save(); return renderLock();
+    case 'exportar': {
+      const { pin, ...data } = db;
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a2 = document.createElement('a');
+      a2.href = URL.createObjectURL(blob); a2.download = `glucoia-${new Date().toISOString().slice(0, 10)}.json`; a2.click();
+      return;
+    }
+    case 'borrar':
+      if (confirm('¿Borrar todas tus comidas, dosis, lecturas e indicación de este teléfono? No se puede deshacer.')) {
+        const pin = db.pin; db = blank(); db.pin = pin; save(); render(); toast('Datos borrados');
+      }
+  }
+}
+
+/* ================= Hojas ================= */
+
+function openSheet(html, { full = false, onClose } = {}) {
+  const layer = $('#sheet-layer');
+  layer.innerHTML = `${full ? '' : '<div class="sheet-backdrop"></div>'}<div class="sheet ${full ? 'full' : ''}">${full ? '' : '<div class="grabber"></div>'}${html}</div>`;
+  document.body.style.overflow = 'hidden';
+  const close = () => { layer.innerHTML = ''; document.body.style.overflow = ''; onClose?.(); render(); };
+  layer.querySelector('.sheet-backdrop')?.addEventListener('click', close);
+  layer.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+  return { el: layer.querySelector('.sheet'), close };
+}
+
+function openGlucoseSheet() {
+  const { el, close } = openSheet(`
+    <div class="sheet-head"><h2>Registrar glucosa</h2><button class="x-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
+    <div style="display:flex;align-items:flex-end;gap:12px;margin-top:20px">
+      <input id="bg-v" class="big-input" type="number" inputmode="numeric" min="20" max="600" placeholder="———" style="font-size:72px;font-weight:800;width:3.4ch;padding:0">
+      <span class="g-unit" style="padding-bottom:12px">mg/dL</span></div>
+    <div class="range-scale"><span class="lo"></span><span class="in"></span><span class="hi"></span></div>
+    <div class="range-labels"><span style="left:12%">70</span><span style="left:55%">180</span></div>
+    <div class="when">${ICON.clock}<span class="when-label">Cuándo</span><div class="grow"><input id="bg-t" type="datetime-local" value="${localInputValue()}"></div></div>
+    <button class="btn dark block" id="bg-save">Guardar</button>`);
+  setTimeout(() => el.querySelector('#bg-v').focus(), 300);
+  el.querySelector('#bg-save').addEventListener('click', () => {
+    const v = Math.round(Number(el.querySelector('#bg-v').value));
+    if (!(v >= 20 && v <= 600)) return toast('Ingresa un valor entre 20 y 600 mg/dL.');
+    db.manualBg.push({ id: uid(), t: new Date(el.querySelector('#bg-t').value || Date.now()).toISOString(), v });
+    save(); close(); toast('Glucosa guardada');
+  });
+}
+
+function openRatiosSheet() {
+  const s = db.settings;
+  const opt = (v, cur, label) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${label}</option>`;
+  const { el, close } = openSheet(`
+    <div class="sheet-head"><h2>Tu indicación</h2><button class="x-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
+    <div class="info-box" style="margin-bottom:16px">${ICON.info}<span>Copia exactamente lo que te indicó tu médico. La app no ajusta estos valores sola.</span></div>
+    <form id="rf">
+      <label class="field"><span>Ratio de carbohidratos <small>g por 1 U</small></span><input name="icr" type="number" step="0.5" min="1" max="100" inputmode="decimal" value="${s.icr ?? ''}" required></label>
+      <label class="field"><span>Sensibilidad <small>mg/dL que baja 1 U</small></span><input name="isf" type="number" step="1" min="5" max="400" inputmode="numeric" value="${s.isf ?? ''}" required></label>
+      <label class="field"><span>Meta de glucosa <small>mg/dL</small></span><input name="target" type="number" step="1" min="80" max="180" inputmode="numeric" value="${s.target}" required></label>
+      <label class="field"><span>Insulina rápida</span><select name="insulin">${Object.entries(INSULINS).map(([k, v]) => opt(k, s.insulin, v.name)).join('')}</select></label>
+      <label class="field"><span>Duración de la insulina activa <small>horas (si tu médico no indicó otra, se usa una curva larga)</small></span><input name="diaHours" type="number" step="0.5" min="3" max="8" inputmode="decimal" value="${s.diaHours}" required></label>
+      <label class="field"><span>Tu lápiz marca de a</span><select name="step">${opt(0.5, s.step, '0,5 U')}${opt(1, s.step, '1 U')}</select></label>
+      <label class="field"><span>Máximo de rápida en 6 h <small>U</small></span><input name="maxRapid6h" type="number" step="1" min="1" max="100" inputmode="numeric" value="${s.maxRapid6h}" required></label>
+      <label class="field"><span>Nombre de tu basal <small>opcional</small></span><input name="basalName" type="text" maxlength="30" value="${esc(s.basalName)}" placeholder="ej. Tresiba"></label>
+      <p class="error" id="rf-err" hidden></p>
+      <button class="btn dark block" type="submit">Guardar indicación</button>
+    </form>`);
+  el.querySelector('#rf').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const next = {
+      ...s,
+      icr: Number(f.get('icr')), isf: Number(f.get('isf')), target: Number(f.get('target')),
+      insulin: f.get('insulin'), diaHours: Number(f.get('diaHours')), step: Number(f.get('step')),
+      maxRapid6h: Number(f.get('maxRapid6h')), basalName: String(f.get('basalName') || '').trim(),
+    };
+    const errs = validateSettings(next);
+    if (errs.length) { const er = el.querySelector('#rf-err'); er.textContent = errs.join(' '); er.hidden = false; return; }
+    db.settings = next;
+    db.ratioHistory.push({ t: new Date().toISOString(), settings: { icr: next.icr, isf: next.isf, target: next.target } });
+    save(); close(); toast('Indicación guardada');
+  });
+}
+
+function openSources() {
+  openSheet(`
+    <div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>Fuentes clínicas</h2><span></span></div>
+    <div class="src">${SOURCES_HTML}</div>`, { full: true });
+}
+
+/* ---------- Flujo de comida ---------- */
+
+async function compressImage(file, max = 1280, quality = 0.82) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const full = c.toDataURL('image/jpeg', quality);
+    const t = document.createElement('canvas');
+    const ts = 120 / Math.max(c.width, c.height);
+    t.width = Math.round(c.width * ts); t.height = Math.round(c.height * ts);
+    t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+    return { base64: full.split(',')[1], preview: full, thumb: t.toDataURL('image/jpeg', 0.7) };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function openMealFlow(mode) {
+  const st = { mode, image: null, desc: '', est: null, mult: 1, accepted: false, loading: false, error: '', name: '', when: localInputValue() };
+  const title = { foto: 'Foto con IA', describir: 'Describir con IA', manual: 'Ya sé los carbos' }[mode];
+  const { el, close } = openSheet(`
+    <div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>${title}</h2><span></span></div>
+    <div id="mf"></div>`, { full: true });
+  const box = el.querySelector('#mf');
+
+  const totals = () => {
+    const items = st.est?.items || [];
+    const s = (k) => items.reduce((a, i) => a + (Number(i[k]) || 0), 0) * st.mult;
+    return { carbs: Math.round(s('carbohidratos_g')), prot: Math.round(s('proteinas_g')), fat: Math.round(s('grasas_g')), fiber: Math.round(s('fibra_g')), kcal: Math.round(s('kcal')) };
+  };
+
+  function draw() {
+    let html = '';
+    if (mode === 'manual' && !st.est) {
+      html = `<div class="card">
+        <label class="field"><span>Qué comiste <small>opcional</small></span><input id="m-name" class="input" type="text" maxlength="60" placeholder="ej. Pan con palta" value="${esc(st.name)}"></label>
+        <label class="field"><span>Carbohidratos <small>g</small></span><input id="m-carbs" class="input" type="number" inputmode="decimal" min="0" max="500" placeholder="0"></label>
+        <button class="btn dark block" id="m-go">Continuar</button></div>`;
+    } else if (!st.est) {
+      html = `<div class="card">
+        ${mode === 'foto' ? `<label class="photo-box"><input id="ph" type="file" accept="image/*" capture="environment" hidden>
+          ${st.image ? `<img src="${st.image.preview}" alt="Tu comida">` : `<span>${ICON.camera}Toca para sacar o elegir una foto</span>`}</label>` : ''}
+        <label class="field"><span>${mode === 'foto' ? 'Detalles <small>opcional, mejora la estimación</small>' : 'Qué comiste'}</span>
+          <textarea id="desc" rows="${mode === 'foto' ? 2 : 4}" placeholder="${mode === 'foto' ? 'ej. el jugo era light, media porción de arroz' : 'ej. 1 marraqueta con palta y jamón, té con 1 cucharadita de azúcar'}">${esc(st.desc)}</textarea></label>
+        ${st.loading ? '<div class="loader"><i></i>Claude está analizando tu comida…</div>'
+          : `<button class="btn dark block" id="go" ${(mode === 'foto' ? st.image : st.desc.trim()) ? '' : 'disabled'}>Analizar con Claude</button>`}
+        ${st.error ? `<p class="error">${esc(st.error)}</p>` : ''}
+      </div>`;
+    } else {
+      html = resultHtml() + (st.accepted ? bolusHtml() : '');
+    }
+    box.innerHTML = html;
+    wire();
+  }
+
+  function resultHtml() {
+    const e = st.est; const t = totals();
+    const isAi = mode !== 'manual';
+    return `<div class="card">
+      ${st.image ? `<img src="${st.image.preview}" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:18px;margin-bottom:12px">` : ''}
+      <div class="row-between"><h2>${isAi ? 'Estimación' : esc(st.name || 'Comida')}</h2>${isAi ? `<span class="badge ${e.confianza}">Confianza ${e.confianza}</span>` : ''}</div>
+      ${isAi ? `<ul class="items" style="margin-top:8px">${e.items.map((it, i) => `
+        <li><div><div class="nm">${esc(it.nombre)}</div><div class="pt">${esc(it.porcion)} · ~${fmt(it.gramos)} g · P ${fmt(it.proteinas_g)} · G ${fmt(it.grasas_g)}</div></div>
+          <label class="cg"><input type="number" inputmode="decimal" min="0" step="1" data-ci="${i}" value="${fmt(it.carbohidratos_g, 1).replace(',', '.')}" aria-label="Carbohidratos de ${esc(it.nombre)}" ${st.accepted ? 'disabled' : ''}></label>
+          ${st.accepted ? '<span></span>' : `<button class="rm" data-rm="${i}" aria-label="Quitar">${ICON.x}</button>`}</li>`).join('')}</ul>
+        ${st.accepted ? '' : `<div class="muted small" style="font-weight:700">Porción comida</div>
+        <div class="mult">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((m) => `<button class="chip ${st.mult === m ? 'on' : ''}" data-mult="${m}">×${fmt(m, 2)}</button>`).join('')}</div>`}` : ''}
+      <div class="macros" style="margin:10px 0">
+        <div><span class="k"><i style="background:var(--carb)"></i>Carbos</span><b>${t.carbs} <small>g</small></b></div>
+        <div><span class="k"><i style="background:var(--prot)"></i>Proteínas</span><b>${t.prot} <small>g</small></b></div>
+        <div><span class="k"><i style="background:var(--fat)"></i>Grasas</span><b>${t.fat} <small>g</small></b></div>
+      </div>
+      ${isAi ? `<p class="muted small" style="margin:4px 0">Fibra ${t.fiber} g · ${t.kcal} kcal · Rango probable ${fmt(e.rango_carbohidratos_g.min * st.mult)}–${fmt(e.rango_carbohidratos_g.max * st.mult)} g · Absorción ${esc(e.absorcion)}</p>
+        ${e.notas ? `<p class="small" style="margin:8px 0">${esc(e.notas)}</p>` : ''}
+        ${!st.accepted && e.preguntas?.length ? `<div class="q"><b>Para afinar:</b> ${e.preguntas.map(esc).join(' · ')}</div>
+          <button class="link" style="margin-top:10px" id="redo">Responder y volver a analizar</button>` : ''}
+        ${e.confianza === 'baja' ? '<div class="warn-box">Confianza baja: revisa bien los carbohidratos antes de usarlos.</div>' : ''}
+        <p class="muted small">La IA puede equivocarse en varios gramos por plato. Corrige lo que no calce.</p>` : ''}
+      ${st.accepted
+        ? `<button class="link" id="unaccept">Editar carbohidratos</button>`
+        : `<button class="btn dark block" id="accept-c" style="margin-top:10px">Usar ${t.carbs} g de carbohidratos</button>`}
+    </div>`;
+  }
+
+  function bolusHtml() {
+    const t = totals();
+    if (!db.accepted) {
+      return `<div class="card"><div class="info-box">${ICON.info}<span>Para ver la dosis sugerida, acepta el aviso en Ajustes.</span></div>
+        <button class="btn block" style="margin-top:12px" id="save-meal">Guardar solo la comida</button></div>`;
+    }
+    if (!hasRatios()) {
+      return `<div class="card"><div class="info-box">${ICON.info}<span>Ingresa tu indicación en Ratios para calcular la dosis.</span></div>
+        <button class="btn block" style="margin-top:12px" id="save-meal">Guardar solo la comida</button></div>`;
+    }
+    const bg = currentBg();
+    const iob = iobNow();
+    const rapid6h = rapidInLast(db.doses, Date.now(), 6);
+    const r = calcBolus({
+      carbs: t.carbs, bg: bg?.v ?? null, bgAgeMin: bg ? minsAgo(bg.t) : 0, trend: bg?.trend ?? null,
+      iob, rapid6h, exercisePct: exercisePct(), settings: db.settings,
+    });
+    st.bolus = r;
+    if (r.blocked) {
+      return `<div class="card"><h2 style="margin-bottom:12px">Dosis</h2><div class="block-box">${esc(r.reason)}</div>
+        <button class="btn block" style="margin-top:12px" id="save-meal">Guardar solo la comida</button></div>`;
+    }
+    const s = db.settings;
+    return `<div class="card">
+      <h2>Dosis sugerida</h2>
+      <div class="bolus-num"><b>${fmt(r.suggested, 1)}</b><span>U</span></div>
+      <table class="breakdown">
+        <tr><td>Comida · ${t.carbs} g ÷ ${fmt(s.icr, 1)}</td><td>${fmt(r.carbBolus, 2)} U</td></tr>
+        <tr><td>Corrección · ${bg ? `${bg.v} mg/dL → meta ${s.target} ÷ ${s.isf}` : 'sin lectura'}</td><td>${r.correction >= 0 ? '+' : ''}${fmt(r.correction, 2)} U</td></tr>
+        <tr><td>Insulina activa descontada</td><td>−${fmt(r.iobUsed, 2)} U</td></tr>
+        ${r.exerciseCut ? `<tr><td>Modo ejercicio</td><td>−${fmt(r.exerciseCut, 2)} U</td></tr>` : ''}
+        <tr><td>Redondeo hacia abajo a ${fmt(s.step, 1)} U</td><td>${fmt(r.suggested, 1)} U</td></tr>
+      </table>
+      <p class="muted small" style="margin:0 0 8px">Insulina activa ${fmt(Math.round(iob * 10) / 10, 1)} U · rápida en 6 h ${fmt(rapid6h, 1)} de ${s.maxRapid6h} U</p>
+      ${r.warnings.map((w) => `<div class="warn-box">${esc(w)}</div>`).join('')}
+      <label class="field" style="margin-top:14px"><span>Unidades que te pondrás</span>
+        <input id="dose-u" class="input" type="number" inputmode="decimal" min="0" max="${r.allowed6h}" step="${s.step}" value="${r.suggested}"></label>
+      <div class="when" style="margin-top:0">${ICON.clock}<span class="when-label">Cuándo</span><div class="grow"><input id="meal-t" type="datetime-local" value="${st.when}"></div></div>
+      <button class="btn dark block" id="save-both">Guardar comida y dosis</button>
+      <button class="btn block" style="margin-top:10px" id="save-meal">Guardar solo la comida</button>
+      <p class="muted small center" style="margin-bottom:0">Revisa la dosis antes de ponértela. Ante dudas, sigue tu plan o consulta a tu equipo.</p>
+    </div>`;
+  }
+
+  function persistMeal() {
+    const t = totals();
+    const tIso = new Date(box.querySelector('#meal-t')?.value || st.when || Date.now()).toISOString();
+    const name = mode === 'manual' ? (st.name || 'Comida') : st.est.items.map((i) => i.nombre).join(', ') || 'Comida';
+    db.meals.push({
+      id: uid(), t: tIso, name, items: st.est.items, carbs: t.carbs, prot: t.prot, fat: t.fat, fiber: t.fiber, kcal: t.kcal,
+      thumb: st.image?.thumb || null, source: mode, mult: st.mult,
+    });
+    if (db.meals.length > 1000) db.meals = db.meals.slice(-1000);
+    return tIso;
+  }
+
+  async function analyze() {
+    st.loading = true; st.error = ''; draw();
+    try {
+      st.est = await api('/api/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ image: st.image?.base64 || null, mediaType: 'image/jpeg', description: st.desc.trim() }),
+      });
+      if (!st.est.items?.length) { st.error = st.est.notas || 'No se reconoció comida. Prueba con otra foto o descríbela.'; st.est = null; }
+      st.mult = 1; st.accepted = false;
+    } catch (e) {
+      st.error = e.code === 401 ? 'PIN incorrecto.' : e.message;
+    } finally { st.loading = false; draw(); }
+  }
+
+  function wire() {
+    box.querySelector('#ph')?.addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { st.image = await compressImage(f); } catch { st.error = 'No se pudo leer la imagen.'; }
+      draw();
+    });
+    const d = box.querySelector('#desc');
+    d?.addEventListener('input', () => { st.desc = d.value; const g = box.querySelector('#go'); if (g) g.disabled = !(mode === 'foto' ? st.image : d.value.trim()); });
+    box.querySelector('#go')?.addEventListener('click', analyze);
+    box.querySelector('#redo')?.addEventListener('click', () => {
+      st.desc = `${st.desc ? `${st.desc}\n` : ''}Respuestas: `; st.est = null; draw();
+      const ta = box.querySelector('#desc'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    });
+    box.querySelector('#m-go')?.addEventListener('click', () => {
+      const c = Number(box.querySelector('#m-carbs').value);
+      if (!(c >= 0 && c <= 500) || box.querySelector('#m-carbs').value === '') return toast('Ingresa los gramos de carbohidratos.');
+      st.name = box.querySelector('#m-name').value.trim();
+      st.est = { items: [{ nombre: st.name || 'Comida', porcion: '', gramos: 0, carbohidratos_g: c, fibra_g: 0, proteinas_g: 0, grasas_g: 0, kcal: c * 4 }] };
+      st.accepted = true; draw();
+    });
+    box.querySelectorAll('[data-ci]').forEach((inp) => inp.addEventListener('change', () => {
+      st.est.items[Number(inp.dataset.ci)].carbohidratos_g = Math.max(0, Number(inp.value) || 0); draw();
+    }));
+    box.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { st.est.items.splice(Number(b.dataset.rm), 1); draw(); }));
+    box.querySelectorAll('[data-mult]').forEach((b) => b.addEventListener('click', () => { st.mult = Number(b.dataset.mult); draw(); }));
+    box.querySelector('#accept-c')?.addEventListener('click', () => { st.accepted = true; draw(); box.querySelector('.bolus-num')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    box.querySelector('#unaccept')?.addEventListener('click', () => { st.accepted = false; if (mode === 'manual') st.est = null; draw(); });
+    box.querySelector('#meal-t')?.addEventListener('change', (e) => { st.when = e.target.value; });
+    box.querySelector('#save-meal')?.addEventListener('click', () => { persistMeal(); save(); close(); toast('Comida guardada'); });
+    box.querySelector('#save-both')?.addEventListener('click', () => {
+      const units = Number(box.querySelector('#dose-u').value);
+      if (!(units >= 0)) return toast('Unidades inválidas.');
+      const allowed = st.bolus?.allowed6h ?? Infinity;
+      if (units > allowed && !confirm(`${fmt(units, 1)} U supera tu máximo de rápida en 6 h (te quedan ${fmt(allowed, 1)} U). ¿Guardar igual?`)) return;
+      const tIso = persistMeal();
+      if (units > 0) db.doses.push({ id: uid(), t: tIso, units, kind: 'rapid', note: 'comida' });
+      save(); close(); toast(units > 0 ? `Comida y ${fmt(units, 1)} U guardadas` : 'Comida guardada');
+    });
+  }
+
+  draw();
+  if (mode === 'foto') setTimeout(() => box.querySelector('#ph')?.click(), 350);
+}
+
+/* ================= Bloqueo con PIN ================= */
+
+function renderLock(msg = '') {
+  $('#sheet-layer').innerHTML = '';
+  $('#root').innerHTML = `<section class="lock"><div class="lock-card">${LOGO}
+    <h1>GlucoIA</h1><p class="muted">Ingresa el PIN que configuraste en Vercel (APP_PIN).</p>
+    <form id="pin-f"><input id="pin-i" class="input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
+      <button class="btn dark block" type="submit">Entrar</button></form>
+    <p class="error" id="pin-e" ${msg ? '' : 'hidden'}>${esc(msg)}</p></div></section>`;
+  $('#pin-f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    db.pin = $('#pin-i').value.trim();
+    const err = $('#pin-e');
+    try {
+      const g = await api('/api/glucose');
+      ui.glucose = g; mergeCgm(g.history || []); save(); start();
+    } catch (ex) {
+      if (ex.code === 401) { db.pin = ''; err.textContent = 'PIN incorrecto.'; err.hidden = false; return; }
+      ui.gError = ex.message; save(); start(); // PIN correcto pero LibreLinkUp falló
+    }
+  });
+}
+
+/* ================= Inicio ================= */
+
+let timer;
+function start() {
+  render();
+  clearInterval(timer);
+  timer = setInterval(() => { if (document.visibilityState === 'visible') refreshGlucose(); }, 60000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && db.pin) refreshGlucose(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+if (!db.pin) renderLock();
+else { start(); refreshGlucose(); }
