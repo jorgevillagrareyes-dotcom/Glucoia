@@ -23,6 +23,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 function shim(res) {
   res.status = (c) => { res.statusCode = c; return res; };
   res.json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); return res; };
+  res.send = (b) => { res.end(typeof b === 'string' ? b : JSON.stringify(b)); return res; };
   return res;
 }
 
