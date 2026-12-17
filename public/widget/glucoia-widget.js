@@ -31,7 +31,7 @@ async function getPin() {
 async function load(pin) {
   const r = new Request(`${BASE}/api/widget`);
   r.headers = { "x-app-pin": pin };
-  r.timeoutInterval = 20;
+  r.timeoutInterval = 10;
   return r.loadJSON();
 }
 

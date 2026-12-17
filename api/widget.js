@@ -1,5 +1,5 @@
 import { checkPin } from '../lib/auth.js';
-import { readSensor, storeHistory } from '../lib/glucose-source.js';
+import { readSensor, storeHistory, cachedCurrent } from '../lib/glucose-source.js';
 import { storeAvailable, getJSON } from '../lib/store.js';
 import { insulinOnBoard } from '../public/js/bolus.js';
 
@@ -13,9 +13,18 @@ export default async function handler(req, res) {
   if (!checkPin(req, res)) return;
   res.setHeader('cache-control', 'no-store');
   try {
-    const g = await readSensor();
-    if (storeAvailable()) await storeHistory(g.current ? [...g.history, g.current] : g.history).catch(() => {});
-    const cur = g.current;
+    // Rápido: usa la lectura que el cron guardó hace menos de 6 min (así iOS no corta el widget por lento).
+    let cur = await cachedCurrent(6);
+    let history = null;
+    if (cur) {
+      const all = await getJSON('cgm', []).catch(() => []);
+      history = all.filter((p) => Date.now() - new Date(p.t).getTime() <= 3 * 3600000);
+    } else {
+      const g = await readSensor();
+      if (storeAvailable()) await storeHistory(g.current ? [...g.history, g.current] : g.history).catch(() => {});
+      cur = g.current; history = g.history;
+    }
+    const g = { history };
     let iob = null;
     if (storeAvailable()) {
       const state = await getJSON('state', {});
