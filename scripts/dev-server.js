@@ -13,6 +13,10 @@ const handlers = {
   '/api/push': (await import('../api/push.js')).default,
   '/api/cron': (await import('../api/cron.js')).default,
   '/api/food': (await import('../api/food.js')).default,
+  '/api/backup': (await import('../api/backup.js')).default,
+  '/api/weekly': (await import('../api/weekly.js')).default,
+  '/api/log': (await import('../api/log.js')).default,
+  '/api/widget': (await import('../api/widget.js')).default,
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
 

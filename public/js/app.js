@@ -27,7 +27,7 @@ const blank = () => ({
   favorites: [], // comidas frecuentes { id, name, items, mult, absorption, thumb }
   reminders: { basal: { on: false, time: '22:00' }, sensor: { on: false, start: null, days: 14 }, custom: [] },
   reportName: '',
-  alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23, bolusOn: true },
+  alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23, bolusOn: true, weeklyOn: true, weeklyHour: 20 },
 });
 
 let db = load();
@@ -41,6 +41,7 @@ function load() {
 }
 function save() {
   scheduleSync();
+  scheduleBackup();
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch {
     // Si se llena, se quitan las miniaturas más antiguas.
@@ -126,6 +127,74 @@ async function syncNow() {
   } catch (e) {
     if (/Upstash|501/.test(e.message)) ui.server = false;
   }
+}
+
+/* ---------- Respaldo en la nube ---------- */
+
+let backupTimer;
+function scheduleBackup(delay = 60000) {
+  if (!db.pin || ui.server === false) return;
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(backupNow, delay);
+}
+function backupPayload() {
+  const { pin, cgm, nightLog, ...rest } = db;
+  const strip = (arr) => (arr || []).map(({ thumb, ...x }) => x);
+  const data = { ...rest, meals: strip(db.meals), favorites: strip(db.favorites), v: 1 };
+  // Si crece demasiado, se quitan los detalles por alimento de las comidas más antiguas.
+  let raw = JSON.stringify(data);
+  for (let cut = 200; raw.length > 850000 && cut < data.meals.length; cut += 200) {
+    data.meals = data.meals.map((m, i) => (i < cut ? { ...m, items: [] } : m));
+    raw = JSON.stringify(data);
+  }
+  return data;
+}
+async function backupNow({ quiet = true } = {}) {
+  if (!db.pin || ui.server === false) return null;
+  try {
+    const r = await api('/api/backup', { method: 'POST', body: JSON.stringify({ data: backupPayload() }) });
+    ui.backupMeta = r.meta;
+    if (!quiet) toast('Respaldo guardado');
+    return r.meta;
+  } catch (e) {
+    if (/Upstash|501/.test(e.message)) ui.server = false;
+    if (!quiet) toast(e.message);
+    return null;
+  }
+}
+async function restoreBackup({ ask = true } = {}) {
+  const r = await api('/api/backup');
+  if (!r.data) { toast('No hay respaldo en la nube.'); return false; }
+  const when = new Date(r.meta.savedAt).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  if (ask && !confirm(`Respaldo del ${when}: ${r.meta.meals} comidas y ${r.meta.doses} dosis. ¿Reemplazar los datos de este teléfono por el respaldo?`)) return false;
+  const b = blank();
+  db = { ...b, ...r.data, pin: db.pin, cgm: db.cgm, settings: { ...b.settings, ...(r.data.settings || {}) }, alertPrefs: { ...b.alertPrefs, ...(r.data.alertPrefs || {}) } };
+  save(); modelCache = null;
+  toast('Datos restaurados');
+  return true;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && backupTimer) { clearTimeout(backupTimer); backupNow(); } });
+
+/* ---------- Bandeja de Siri ---------- */
+
+async function pullInbox() {
+  if (!db.pin || ui.server === false) return;
+  try {
+    const { items } = await api('/api/log', { method: 'POST', body: JSON.stringify({ action: 'inbox' }) });
+    if (!items?.length) return;
+    const have = new Set([...db.doses, ...db.meals, ...db.manualBg].map((x) => x.id));
+    let added = 0;
+    for (const it of items) {
+      if (have.has(it.id)) continue;
+      if (it.type === 'rapid' || it.type === 'basal') db.doses.push({ id: it.id, t: it.t, units: it.value, kind: it.type, note: 'Siri' });
+      else if (it.type === 'bg') db.manualBg.push({ id: it.id, t: it.t, v: Math.round(it.value) });
+      else if (it.type === 'carbs') db.meals.push({ id: it.id, t: it.t, name: 'Registrado con Siri', items: [{ nombre: 'Comida', porcion: '', gramos: 0, carbohidratos_g: it.value, fibra_g: 0, proteinas_g: 0, grasas_g: 0, kcal: Math.round(it.value * 4), indice_glucemico: 0 }], carbs: it.value, prot: 0, fat: 0, fiber: 0, kcal: Math.round(it.value * 4), ig: null, cg: 0, mult: 1, absorption: 'media', source: 'siri' });
+      added++;
+    }
+    save();
+    await api('/api/log', { method: 'POST', body: JSON.stringify({ action: 'ack', ids: items.map((x) => x.id) }) });
+    if (added) { toast(`${added} registro${added === 1 ? '' : 's'} desde Siri`); if (!document.querySelector('.sheet')) render(); }
+  } catch { /* sin servidor */ }
 }
 
 /** Lectura actual: la más reciente entre el sensor y las manuales. */
@@ -247,6 +316,7 @@ function screenDiario() {
     <div class="card">${timelineHtml(timelineToday())}</div>
 
     ${nightCard()}
+    ${weeklyCard()}
 
     <div class="section-title"><h2>Tus números</h2></div>
     ${numbersCard()}
@@ -570,6 +640,8 @@ function screenAjustes() {
     ${notifCard()}
     ${remindersCard()}
     ${reportCard()}
+    ${cloudCard()}
+    ${shortcutsCard()}
     <div class="card">
       <h3 style="margin-bottom:6px">Conexión</h3>
       <p class="muted small" style="margin:0 0 14px">${ui.glucose ? (ui.glucose.mock ? 'Modo de prueba (datos simulados).' : 'FreeStyle Libre conectado vía LibreLinkUp.') : esc(ui.gError || 'Sin conexión con LibreLinkUp todavía.')}</p>
@@ -747,6 +819,118 @@ function openNightSheet() {
   draw();
 }
 
+/* ---------- Resumen semanal ---------- */
+
+function weeklyCard() {
+  return `<button class="card wide-tile" data-act="semana" style="display:flex;margin-top:10px">
+    <span class="circ">${ICON.calendar}</span><span style="flex:1"><b>Tu semana</b><br><span class="muted small">Resumen de los domingos con Claude</span></span>${ICON.chevron}</button>`;
+}
+
+function openWeekly() {
+  const { el } = openSheet(`
+    <div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>Tu semana</h2><span></span></div>
+    <div id="wk"><div class="loader"><i></i>Cargando…</div></div>`, { full: true });
+  const box = el.querySelector('#wk');
+  const list = (arr) => (arr?.length ? `<ul style="margin:6px 0 0;padding-left:18px;line-height:1.5">${arr.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  const delta = (a, b, unit = '', invert = false) => {
+    if (a == null || b == null) return '';
+    const d = Math.round((a - b) * 10) / 10; if (!d) return '<span class="muted small"> = </span>';
+    const good = invert ? d < 0 : d > 0;
+    return `<span class="small" style="color:${good ? 'var(--ok)' : 'var(--low)'}"> ${d > 0 ? '+' : ''}${fmt(d, 1)}${unit}</span>`;
+  };
+  const draw = (w) => {
+    if (!w) {
+      box.innerHTML = `<div class="card"><p class="muted" style="margin:0 0 12px">Todavía no hay un resumen. Llega cada domingo a las ${db.alertPrefs.weeklyHour || 20}:00, o puedes generarlo ahora.</p>
+        <button class="btn dark block" id="wk-gen">Generar ahora</button></div>`;
+    } else {
+      const s = w.summary || {}; const n = w.numbers || {}; const p = w.previous || {};
+      const slots = Object.entries(w.meals || {});
+      box.innerHTML = `
+        <p class="muted small" style="margin:0 4px 10px">Semana del ${esc(w.semana?.desde?.split('-').reverse().join('/') || '')} al ${esc(w.semana?.hasta?.split('-').reverse().join('/') || '')}${s.sinIA ? ' · sin Claude' : ''}</p>
+        <div class="card"><h2 style="margin-bottom:6px">${esc(s.titulo || 'Tu semana')}</h2><p style="margin:0">${esc(s.como_estuviste || '')}</p></div>
+        <div class="card"><div class="stats-grid">
+          <div><div class="muted small">En rango</div><div class="stat-big">${n.tiempo_en_rango_pct != null ? fmt(n.tiempo_en_rango_pct, 1) : '—'}%${delta(n.tiempo_en_rango_pct, p.tiempo_en_rango_pct, ' pts')}</div></div>
+          <div><div class="muted small">Bajo 70</div><div class="stat-big">${n.bajo_70_pct != null ? fmt(n.bajo_70_pct, 1) : '—'}%${delta(n.bajo_70_pct, p.bajo_70_pct, ' pts', true)}</div></div>
+          <div><div class="muted small">Promedio</div><div class="stat-big">${n.promedio ?? '—'}<small> mg/dL</small></div></div>
+          <div><div class="muted small">Variabilidad</div><div class="stat-big">${n.cv_pct != null ? fmt(n.cv_pct, 1) : '—'}%</div></div>
+        </div></div>
+        ${s.seguridad?.length ? `<div class="card" style="border-color:#f3c9c7"><h3 class="lvl-low">Primero lo importante</h3>${list(s.seguridad)}</div>` : ''}
+        ${s.lo_que_funciono?.length ? `<div class="card"><h3>Lo que funcionó</h3>${list(s.lo_que_funciono)}</div>` : ''}
+        ${s.patrones?.length ? `<div class="card"><h3>Patrones</h3>${s.patrones.map((x) => `<p style="margin:10px 0 0">${esc(x.texto)}<br><span class="muted small">${esc(x.evidencia)}</span></p>`).join('')}</div>` : ''}
+        ${s.conversar_con_tu_medico?.length ? `<div class="card"><h3>Para conversar con tu médico</h3>${s.conversar_con_tu_medico.map((x) => `<p style="margin:10px 0 0">${esc(x.tema)}<br><span class="muted small">${esc(x.evidencia)}</span></p>`).join('')}
+          <p class="muted small" style="margin:10px 0 0">GlucoIA no cambia tu indicación: cualquier ajuste de ratio, sensibilidad o basal lo define tu equipo tratante.</p></div>` : ''}
+        ${s.para_esta_semana?.length ? `<div class="card"><h3>Para esta semana</h3>${list(s.para_esta_semana)}</div>` : ''}
+        ${slots.length ? `<div class="card"><h3 style="margin-bottom:6px">Tus comidas</h3><table class="breakdown">
+          <tr><td class="muted">Horario</td><td class="muted" style="text-align:right">Subida</td><td class="muted" style="text-align:right">A las 3 h</td><td class="muted" style="text-align:right">g/U</td></tr>
+          ${slots.map(([k, v]) => `<tr><td style="text-transform:capitalize">${k} <span class="muted small">(${v.comidas})</span></td><td style="text-align:right">${v.subida_prom != null ? `+${v.subida_prom}` : '—'}</td><td style="text-align:right">${v.glucosa_3h_prom ?? '—'}</td><td>${v.ratio_efectivo_prom ?? '—'}</td></tr>`).join('')}
+        </table><p class="muted small" style="margin:0">Promedios de las comidas con datos completos del sensor y sin otra comida en las 3 h siguientes.</p></div>` : ''}
+        <button class="btn block" id="wk-gen">Volver a generar</button>
+        <p class="muted small center" style="margin:10px 0 0">Cada resumen usa una consulta a Claude (≈ US$0,02).</p>`;
+    }
+    box.querySelector('#wk-gen')?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Generando…';
+      try { draw(await api('/api/weekly', { method: 'POST' })); } catch (er) { toast(er.message); e.target.disabled = false; e.target.textContent = 'Generar ahora'; }
+    });
+  };
+  api('/api/weekly').then(draw).catch((e) => { box.innerHTML = `<div class="card"><p class="error" style="margin:0">${esc(/Upstash|501/.test(e.message) ? 'El resumen semanal necesita Upstash conectado (ver README).' : e.message)}</p></div>`; });
+}
+
+/* ---------- Respaldo, widget y Siri (Ajustes) ---------- */
+
+function cloudCard() {
+  const m = ui.backupMeta;
+  return `<div class="card">
+    <h3 style="margin-bottom:6px">Respaldo en la nube</h3>
+    <p class="muted small" style="margin:0 0 12px" id="bk-status">${m ? `Último respaldo: ${new Date(m.savedAt).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })} · ${m.meals} comidas, ${m.doses} dosis.` : 'Se respalda solo, un minuto después de cada cambio, en tu base de datos de Upstash.'}</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn" data-act="backup-now">Respaldar ahora</button>
+      <button class="btn" data-act="backup-restore">Restaurar</button>
+    </div>
+  </div>`;
+}
+
+function shortcutsCard() {
+  const base = location.origin;
+  return `<div class="card">
+    <h3 style="margin-bottom:6px">Widget y Siri</h3>
+    <details style="margin-top:6px"><summary class="link" style="font-size:15px">Widget en la pantalla de inicio o bloqueada</summary>
+      <ol class="small" style="padding-left:18px;line-height:1.55;margin:10px 0 0">
+        <li>Instala <b>Scriptable</b> desde el App Store (gratis).</li>
+        <li>Toca <b>Copiar script</b>, abre Scriptable, toca + , pega y nómbralo <b>GlucoIA</b>.</li>
+        <li>Ejecútalo una vez con ▶ e ingresa tu PIN (queda en el llavero del iPhone).</li>
+        <li>Mantén presionada la pantalla de inicio → + → Scriptable → elige tamaño → toca el widget → Script: <b>GlucoIA</b>. En la pantalla bloqueada: mantén presionada → Personalizar → widgets → Scriptable.</li>
+      </ol>
+      <button class="btn block" data-act="copy-widget" style="margin-top:10px">Copiar script</button>
+      <p class="muted small" style="margin:8px 0 0">iOS actualiza los widgets cada 5 a 15 minutos.</p>
+    </details>
+    <details style="margin-top:12px"><summary class="link" style="font-size:15px">«Oye Siri, mi glucosa»</summary>
+      <ol class="small" style="padding-left:18px;line-height:1.55;margin:10px 0 0">
+        <li>App <b>Atajos</b> → + → Agregar acción → <b>Obtener contenido de URL</b>.</li>
+        <li>URL: <code>${esc(base)}/api/widget</code> → Mostrar más → Encabezados: agrega <code>x-app-pin</code> con tu PIN.</li>
+        <li>Agrega <b>Obtener valor del diccionario</b> → Clave: <code>text</code>.</li>
+        <li>Agrega <b>Leer texto</b> (o Mostrar resultado).</li>
+        <li>Nombra el atajo <b>Mi glucosa</b>.</li>
+      </ol>
+    </details>
+    <details style="margin-top:12px"><summary class="link" style="font-size:15px">«Oye Siri, registrar insulina»</summary>
+      <ol class="small" style="padding-left:18px;line-height:1.55;margin:10px 0 0">
+        <li>Atajos → + → <b>Pedir entrada</b> → Tipo: Número → Pregunta: ¿Cuántas unidades?</li>
+        <li><b>Elegir del menú</b> con dos opciones: <b>Rápida</b> y <b>Basal</b>.</li>
+        <li>Dentro de cada opción: <b>Obtener contenido de URL</b> → <code>${esc(base)}/api/log</code> → Método: POST → Encabezado <code>x-app-pin</code> con tu PIN → Cuerpo: JSON con <code>type</code> = <code>rapid</code> (o <code>basal</code>) y <code>value</code> = Entrada proporcionada (tipo Número).</li>
+        <li>Después del menú: <b>Obtener valor del diccionario</b> → Clave <code>message</code> → <b>Leer texto</b>.</li>
+        <li>Nombra el atajo <b>Registrar insulina</b>.</li>
+      </ol>
+      <p class="muted small" style="margin:8px 0 0">Igual puedes registrar glucosa (<code>bg</code>) o carbohidratos (<code>carbs</code>). Las dosis cuentan de inmediato para las alertas y aparecen en la app al abrirla.</p>
+    </details>
+    <button class="btn block" data-act="copy-url" style="margin-top:14px">Copiar dirección de la app</button>
+  </div>`;
+}
+
+async function copyText(t, msg) {
+  try { await navigator.clipboard.writeText(t); toast(msg); }
+  catch { prompt('Copia este texto:', t); }
+}
+
 /* ---------- Notificaciones ---------- */
 
 function b64ToU8(b64) {
@@ -818,6 +1002,7 @@ function notifCard() {
       ${tog('highOn', 'Alta, sobre', num('high', 160, 400))}
       ${tog('lossOn', 'Sin lecturas por más de 30 min')}
       ${tog('bolusOn', 'Aviso de bolo: comida sin dosis o subida sin comida ni dosis')}
+      ${tog('weeklyOn', 'Resumen semanal los domingos a las 20:00')}
       ${tog('nightOn', 'Tu noche a las', `<select data-prefnum="nightHour" class="input" style="width:96px;padding:6px 8px">${[21, 22, 23].map((h) => `<option value="${h}" ${p.nightHour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select>`)}
     </div>
     <button class="btn block danger" id="notif-off" hidden>Desactivar en este teléfono</button>
@@ -975,6 +1160,10 @@ function bind(root) {
   // Ajustes
   root.querySelector('#accept')?.addEventListener('change', (e) => { db.accepted = e.target.checked; save(); });
   if (root.querySelector('#rem-add')) wireReminders(root);
+  if (root.querySelector('#bk-status') && ui.server !== false && !ui.backupMetaLoaded) {
+    ui.backupMetaLoaded = true;
+    api('/api/backup?meta=1').then((r) => { if (r.meta) { ui.backupMeta = r.meta; if (ui.tab === 'ajustes' && !document.querySelector('.sheet')) render(); } }).catch(() => {});
+  }
   if (root.querySelector('#notif-status')) {
     notifStatus();
     root.querySelector('#notif-on').addEventListener('click', enableNotifications);
@@ -1008,6 +1197,11 @@ function action(a) {
     case 'barcode': return openMealFlow('barcode');
     case 'fav-edit': ui.favEdit = !ui.favEdit; return render();
     case 'reporte': return makeReport();
+    case 'semana': return openWeekly();
+    case 'backup-now': return backupNow({ quiet: false }).then(() => render());
+    case 'backup-restore': return restoreBackup().then((ok) => ok && render()).catch((e) => toast(e.message));
+    case 'copy-url': return copyText(location.origin, 'Dirección copiada');
+    case 'copy-widget': return fetch('/widget/glucoia-widget.js').then((r) => r.text()).then((t) => copyText(t.replace('__BASE__', location.origin), 'Script copiado: pégalo en Scriptable')).catch(() => toast('No se pudo copiar.'));
     case 'glucosa': return openGlucoseSheet();
     case 'editar-ratios': return openRatiosSheet();
     case 'noche': return openNightSheet();
@@ -1464,6 +1658,16 @@ function loadScript(src) {
 
 /* ================= Bloqueo con PIN ================= */
 
+/** En un teléfono nuevo (sin datos), ofrece traer el respaldo de la nube. */
+async function offerRestore() {
+  const empty = !db.meals.length && !db.doses.length && !(db.settings.icr > 0);
+  if (!empty) return;
+  try {
+    const { meta } = await api('/api/backup?meta=1');
+    if (meta) await restoreBackup();
+  } catch { /* sin respaldo o sin Upstash */ }
+}
+
 function renderLock(msg = '') {
   $('#sheet-layer').innerHTML = '';
   $('#root').innerHTML = `<section class="lock"><div class="lock-card">${LOGO}
@@ -1477,7 +1681,9 @@ function renderLock(msg = '') {
     const err = $('#pin-e');
     try {
       const g = await api(`/api/glucose?since=${encodeURIComponent(sinceParam())}`);
-      ui.glucose = g; mergeCgm([...(g.history || []), ...(g.stored || [])]); save(); start();
+      ui.glucose = g; mergeCgm([...(g.history || []), ...(g.stored || [])]); save();
+      await offerRestore();
+      start(); pullInbox();
     } catch (ex) {
       if (ex.code === 401) { db.pin = ''; err.textContent = 'PIN incorrecto.'; err.hidden = false; return; }
       ui.gError = ex.message; save(); start(); // PIN correcto pero LibreLinkUp falló
@@ -1493,15 +1699,16 @@ function start() {
   clearInterval(timer);
   timer = setInterval(() => { if (document.visibilityState === 'visible') refreshGlucose(); }, 60000);
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && db.pin) refreshGlucose(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && db.pin) { refreshGlucose(); pullInbox(); } });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 if (!db.pin) renderLock();
 else {
-  start(); refreshGlucose(); scheduleSync(); pullServerNights().then(() => { if (!document.querySelector('.sheet')) render(); });
+  start(); refreshGlucose(); scheduleSync(); pullInbox(); pullServerNights().then(() => { if (!document.querySelector('.sheet')) render(); });
   const qp = new URLSearchParams(location.search);
   if (qp.has('noche')) { history.replaceState(null, '', '/'); openNightSheet(); }
+  else if (qp.has('semana')) { history.replaceState(null, '', '/'); openWeekly(); }
   else if (qp.get('tab')) {
     ui.tab = qp.get('tab'); if (qp.get('kind') === 'basal') insState.kind = 'basal';
     history.replaceState(null, '', '/'); render();

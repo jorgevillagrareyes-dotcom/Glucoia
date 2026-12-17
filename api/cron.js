@@ -3,6 +3,9 @@ import { storeAvailable, getJSON, setJSON } from '../lib/store.js';
 import { readSensor, storeHistory } from '../lib/glucose-source.js';
 import { decideAlerts, decideBolusAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
 import { dueReminders } from '../lib/reminders.js';
+import { runWeekly } from '../lib/weekly.js';
+
+export const config = { maxDuration: 60 };
 import { sendToAll } from '../lib/push.js';
 import { forecast, nightRisk, localParts } from '../public/js/forecast.js';
 import { snapshot, resolveNight, fitModel } from '../public/js/learn.js';
@@ -105,6 +108,18 @@ export default async function handler(req, res) {
         await sendToAll({ title: `Tu noche: ${r.label.toLowerCase()}`, body: `${r.advice}${r.predMin ? ` Mínimo pronosticado: ${r.predMin} mg/dL.` : ''}`, tag: 'night' }, { urgency: r.level === 'alto' ? 'high' : 'normal', ttl: 3600 });
       }
       report.night = r.level;
+    }
+  }
+
+  // Resumen semanal: domingo a la hora elegida (20:00 por defecto).
+  const weekday = new Date(`${lp.date}T12:00:00Z`).getUTCDay();
+  if (prefs.weeklyOn && weekday === 0 && lp.hour === Number(prefs.weeklyHour)) {
+    const sentWeek = await getJSON('weekly-sent', null);
+    if (sentWeek !== lp.date) {
+      await setJSON('weekly-sent', lp.date);
+      const w = await runWeekly({ now }).catch((e) => ({ error: e.message }));
+      if (w?.summary) await sendToAll({ title: w.summary.titulo || 'Tu semana', body: w.summary.notificacion || '', tag: 'weekly', url: '/?semana=1' }, { urgency: 'normal', ttl: 6 * 3600 });
+      report.weekly = w?.error ? `error: ${w.error}` : 'enviado';
     }
   }
 

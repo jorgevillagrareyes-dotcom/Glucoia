@@ -360,3 +360,9 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 .tl .del { display: inline-grid; vertical-align: middle; }
+
+details summary { list-style: none; cursor: pointer; }
+details summary::-webkit-details-marker { display: none; }
+details summary::before { content: '›'; display: inline-block; margin-right: 6px; transition: transform .15s; }
+details[open] summary::before { transform: rotate(90deg); }
+code { font: 12px ui-monospace, Menlo, monospace; background: var(--card-soft); padding: 1px 5px; border-radius: 5px; word-break: break-all; }

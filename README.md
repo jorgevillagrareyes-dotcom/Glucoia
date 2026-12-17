@@ -15,6 +15,10 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 - **Aviso de bolo**: notificación si registras una comida (≥ 15 g) y a los 20 min no hay insulina rápida anotada, o si la glucosa sube ≥ 50 mg/dL en una hora sobre 180 sin comida ni dosis registradas.
 - **Recordatorios**: insulina basal (avisa a la hora y otra vez 1 h después si no está registrada), cambio de sensor (día antes a las 20:00 y 2 h antes) y recordatorios propios por día de la semana.
 - **Informe PDF** para tus controles: tiempo en rangos con metas del consenso, GMI, variabilidad, uso del sensor, perfil AGP, hipoglucemias, insulina, alimentación, indicación y detalle por día. Se arma en el teléfono y se comparte desde el menú de iOS.
+- **Resumen semanal** (domingo 20:00): la app calcula tiempo en rango, bajas, respuesta a cada horario de comida (subida, glucosa a las 3 h, g/U efectivos) y correcciones; Claude lo explica y marca qué conversar con tu médico. Nunca propone ratios ni dosis nuevas. ≈ US$0,02 por semana.
+- **Respaldo en la nube**: tus comidas, dosis, indicación, frecuentes y noches se respaldan solos en Upstash; en un teléfono nuevo la app ofrece restaurarlos al ingresar el PIN.
+- **Widget** de Scriptable para la pantalla de inicio y la bloqueada (`public/widget/glucoia-widget.js`, se copia desde Ajustes).
+- **Siri / Atajos**: «Oye Siri, mi glucosa» (`GET /api/widget`, campo `text`) y «Oye Siri, registrar insulina» (`POST /api/log` con `{"type":"rapid"|"basal"|"carbs"|"bg","value":N}` y header `x-app-pin`). Instrucciones paso a paso en Ajustes → Widget y Siri.
 - **Fuentes clínicas** dentro de la app.
 
 > GlucoIA no es un dispositivo médico. Las estimaciones y dosis son sugerencias: revisa cada dosis y usa los parámetros que te indicó tu equipo tratante.
@@ -92,6 +96,12 @@ api/sync.js           Teléfono → Redis (indicación, dosis, comidas, preferen
 api/push.js           Suscripción Web Push, clave pública, prueba
 api/cron.js           Cada 5 min: sensor → historial → alertas, aviso de bolo, recordatorios → Tu noche
 api/food.js           Código de barras → Open Food Facts + IG estimado por Claude
+api/backup.js         Respaldo en la nube
+api/weekly.js         Resumen semanal (GET último, POST generar)
+api/log.js            Registro rápido desde Siri / Atajos
+api/widget.js         Datos compactos para widget y Siri
+lib/weekly.js         Datos de la semana y prompt seguro para Claude
+public/js/patterns.js Respuesta a comidas y correcciones
 lib/alerts.js         Qué alerta mandar y cada cuánto repetirla
 lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
 public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
