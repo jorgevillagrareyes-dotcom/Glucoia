@@ -113,6 +113,7 @@ lib/reminders.js      Recordatorios de basal, sensor y propios
 public/vendor/        ZXing (Apache-2.0) y jsPDF (MIT)
 lib/librelinkup.js    Cliente LibreLinkUp (login, región, Account-Id, gráfico)
 lib/nutrition.js      Prompt y esquema de Claude (tool use)
+lib/claude.js         Llamada a Claude con herramienta estricta (tool_choice auto, compatible con Sonnet 5.5)
 lib/auth.js           Verificación del PIN
 public/js/bolus.js    Calculadora de dosis, insulina activa, TIR, GMI (sin DOM, testeado)
 public/js/app.js      Interfaz: Diario, Comidas, Insulina, Ratios, Ajustes
