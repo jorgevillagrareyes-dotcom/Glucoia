@@ -910,10 +910,10 @@ function shortcutsCard() {
     <details style="margin-top:12px"><summary class="link" style="font-size:15px">«Oye Siri, mi glucosa»</summary>
       <ol class="small" style="padding-left:18px;line-height:1.55;margin:10px 0 0">
         <li>App <b>Atajos</b> → + → Agregar acción → <b>Obtener contenido de URL</b>.</li>
-        <li>URL: <code>${esc(base)}/api/widget</code> → Mostrar más → Encabezados: agrega <code>x-app-pin</code> con tu PIN.</li>
-        <li>Agrega <b>Obtener valor del diccionario</b> → Clave: <code>text</code>.</li>
-        <li>Agrega <b>Leer texto</b> (o Mostrar resultado).</li>
-        <li>Nombra el atajo <b>Mi glucosa</b>.</li>
+        <li>URL: <code>${esc(base)}/api/widget?format=text</code> → Mostrar más → Encabezados → Agregar nuevo encabezado: clave <code>x-app-pin</code>, valor tu PIN.</li>
+        <li>Agrega <b>Leer texto</b>.</li>
+        <li>Toca el nombre arriba y ponle <b>Mi glucosa</b>.</li>
+        <li>Pruébalo tocando ▶ dentro de Atajos. Después: «Oye Siri, mi glucosa».</li>
       </ol>
     </details>
     <details style="margin-top:12px"><summary class="link" style="font-size:15px">«Oye Siri, registrar insulina»</summary>

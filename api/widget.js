@@ -23,16 +23,21 @@ export default async function handler(req, res) {
     }
     const now = Date.now();
     const spark = (g.history || []).filter((p) => now - new Date(p.t).getTime() <= 3 * 3600000).map((p) => p.v);
-    if (!cur) return res.status(200).json({ ok: false, text: 'No hay una lectura reciente del sensor.' });
+    const plain = new URL(req.url, 'http://x').searchParams.get('format') === 'text';
+    if (!cur) return plain ? res.status(200).send('No hay una lectura reciente del sensor.') : res.status(200).json({ ok: false, text: 'No hay una lectura reciente del sensor.' });
     const minutes = Math.max(0, Math.round((now - new Date(cur.t).getTime()) / 60000));
     const lv = level(cur.v);
     const trend = (cur.trendLabel || '').toLowerCase();
-    res.status(200).json({
+    const out = {
       ok: true, v: cur.v, arrow: cur.arrow || '', trend, t: cur.t, minutes, level: lv,
       iob: iob == null ? null : Math.round(iob * 10) / 10, spark,
       text: `Tu glucosa es ${cur.v}, ${lv}${trend ? `, ${trend}` : ''}. Lectura de hace ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}.${iob ? ` Insulina activa ${String(Math.round(iob * 10) / 10).replace('.', ',')} unidades.` : ''}`,
-    });
+    };
+    // ?format=text → solo la frase, para que el atajo de Siri la lea sin pasos extra.
+    if (plain) { res.setHeader('content-type', 'text/plain; charset=utf-8'); return res.status(200).send(out.text); }
+    res.status(200).json(out);
   } catch (e) {
+    if (new URL(req.url, 'http://x').searchParams.get('format') === 'text') return res.status(200).send('No pude leer tu sensor.');
     res.status(502).json({ ok: false, error: e.message, text: 'No pude leer tu sensor.' });
   }
 }
