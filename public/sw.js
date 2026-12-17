@@ -1,5 +1,5 @@
 // Service worker: guarda la app para abrir rápido; los datos (/api) siempre van a la red.
-const CACHE = 'glucoia-v7';
+const CACHE = 'glucoia-v8';
 const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/js/learn.js', '/js/nutri.js', '/js/report.js', '/js/pdf.js', '/js/patterns.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

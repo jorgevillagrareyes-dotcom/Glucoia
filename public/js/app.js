@@ -892,15 +892,19 @@ function cloudCard() {
 function shortcutsCard() {
   const base = location.origin;
   return `<div class="card">
-    <h3 style="margin-bottom:6px">Widget y Siri</h3>
-    <details style="margin-top:6px"><summary class="link" style="font-size:15px">Widget en la pantalla de inicio o bloqueada</summary>
+    <h3 style="margin-bottom:10px">Widget y Siri</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn dark" data-act="copy-widget">Copiar script</button>
+      <button class="btn" data-act="copy-url">Copiar dirección</button>
+    </div>
+    <p class="muted small" style="margin:8px 0 0">Toca cada título para ver los pasos.</p>
+    <details style="margin-top:12px"><summary class="link" style="font-size:15px">Widget en la pantalla de inicio o bloqueada</summary>
       <ol class="small" style="padding-left:18px;line-height:1.55;margin:10px 0 0">
         <li>Instala <b>Scriptable</b> desde el App Store (gratis).</li>
         <li>Toca <b>Copiar script</b>, abre Scriptable, toca + , pega y nómbralo <b>GlucoIA</b>.</li>
         <li>Ejecútalo una vez con ▶ e ingresa tu PIN (queda en el llavero del iPhone).</li>
         <li>Mantén presionada la pantalla de inicio → + → Scriptable → elige tamaño → toca el widget → Script: <b>GlucoIA</b>. En la pantalla bloqueada: mantén presionada → Personalizar → widgets → Scriptable.</li>
       </ol>
-      <button class="btn block" data-act="copy-widget" style="margin-top:10px">Copiar script</button>
       <p class="muted small" style="margin:8px 0 0">iOS actualiza los widgets cada 5 a 15 minutos.</p>
     </details>
     <details style="margin-top:12px"><summary class="link" style="font-size:15px">«Oye Siri, mi glucosa»</summary>
@@ -922,7 +926,6 @@ function shortcutsCard() {
       </ol>
       <p class="muted small" style="margin:8px 0 0">Igual puedes registrar glucosa (<code>bg</code>) o carbohidratos (<code>carbs</code>). Las dosis cuentan de inmediato para las alertas y aparecen en la app al abrirla.</p>
     </details>
-    <button class="btn block" data-act="copy-url" style="margin-top:14px">Copiar dirección de la app</button>
   </div>`;
 }
 
