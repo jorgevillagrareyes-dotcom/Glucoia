@@ -239,11 +239,11 @@ function screenDiario() {
     ${hero}
 
     <div class="stats-grid card">
-      <div><div class="muted small">Insulina activa</div><div class="stat-big">${fmt(iob, 1)} <small style="font-size:18px">U</small></div></div>
-      <div><div class="muted small">Última rápida</div><div class="stat-big" style="font-size:22px;padding-top:8px">${lastIns ? `${hhmm(lastIns.t)} · ${fmt(lastIns.units, 1)} U` : '—'}</div></div>
+      <div><div class="muted small">Insulina activa</div><div class="stat-big">${fmt(iob, 1)} <small style="font-size:15px">U</small></div></div>
+      <div><div class="muted small">Última rápida</div><div class="stat-big" style="font-size:17px;padding-top:8px">${lastIns ? `${hhmm(lastIns.t)} · ${fmt(lastIns.units, 1)} U` : '—'}</div></div>
     </div>
 
-    <div class="section-title"><h2>Hoy <span class="muted small" style="font-weight:600">${timelineToday().length} registros</span></h2></div>
+    <div class="section-title"><h2>Hoy · ${timelineToday().length} registros</h2></div>
     <div class="card">${timelineHtml(timelineToday())}</div>
 
     ${nightCard()}
@@ -436,9 +436,9 @@ function screenComidas() {
   const isTodaySel = day === todayStr();
   return `<main class="screen no-actions">
     ${head('Comidas')}
-    <div class="muted" style="font-size:20px;font-weight:600">Hoy</div>
+    <div class="muted" style="font-size:15px;font-weight:600">Hoy</div>
     <div class="big-carbs"><b>${fmt(todayTotals().carbs)}</b><span>g de carbohidratos</span></div>
-    <div class="muted" style="font-size:18px;font-weight:600;margin-bottom:24px">${todayTotals().n} comida${todayTotals().n === 1 ? '' : 's'}</div>
+    <div class="muted" style="font-size:15px;font-weight:600;margin-bottom:24px">${todayTotals().n} comida${todayTotals().n === 1 ? '' : 's'}</div>
 
     <h2 style="margin-bottom:14px">Registrar comida</h2>
     <button class="hero-action" data-act="foto"><span class="ico">${ICON.camera}</span><span style="flex:1"><b>Foto con IA</b><span>Saca una foto a tu plato</span></span>${ICON.chevron}</button>
@@ -446,8 +446,8 @@ function screenComidas() {
       <button class="tile" data-act="describir"><span class="circ">${ICON.pencil}</span><b>Describir con IA</b><span>Escribe lo que comiste</span></button>
       <button class="tile" data-act="barcode"><span class="circ">${ICON.scan}</span><b>Código de barras</b><span>Escanea el envase</span></button>
     </div>
-    <button class="wide-tile" data-act="manual"><span class="circ" style="width:54px;height:54px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center">${ICON.plusCircle}</span>
-      <span style="flex:1"><b style="font-size:20px">Ya sé los carbos</b><br><span class="muted">Escribe los gramos</span></span>${ICON.chevron}</button>
+    <button class="wide-tile" data-act="manual"><span class="circ" style="width:32px;height:32px;border-radius:10px;background:var(--card-soft);display:grid;place-items:center">${ICON.plusCircle}</span>
+      <span style="flex:1"><b style="font-size:15px">Ya sé los carbos</b><br><span class="muted">Escribe los gramos</span></span>${ICON.chevron}</button>
 
     <div class="section-title"><h2>Frecuentes</h2>${(db.favorites || []).length ? `<button class="link" data-act="fav-edit">${ui.favEdit ? 'Listo' : 'Editar'}</button>` : ''}</div>
     ${(db.favorites || []).length ? `<div class="fav-row">${db.favorites.map((f) => { const t = mealTotals(f.items, f.mult || 1); return `
@@ -460,9 +460,9 @@ function screenComidas() {
     <div class="section-title"><h2>Tus macros</h2></div>
     <div class="card">
       <div class="row-between" style="margin-bottom:6px">
-        <button class="back-btn" data-dayshift="-1" aria-label="Día anterior" style="width:44px;height:44px">${ICON.back}</button>
+        <button class="back-btn" data-dayshift="-1" aria-label="Día anterior" style="width:34px;height:34px">${ICON.back}</button>
         <h3 style="text-transform:capitalize;text-align:center;flex:1">${esc(dayLabel(day))}</h3>
-        <button class="back-btn" data-dayshift="1" aria-label="Día siguiente" style="width:44px;height:44px;transform:scaleX(-1)" ${isTodaySel ? 'disabled' : ''}>${ICON.back}</button>
+        <button class="back-btn" data-dayshift="1" aria-label="Día siguiente" style="width:34px;height:34px;transform:scaleX(-1)" ${isTodaySel ? 'disabled' : ''}>${ICON.back}</button>
       </div>
       <div class="kcal"><b>${fmt(t.kcal)} <small>kcal</small></b><span class="muted">${t.n} comida${t.n === 1 ? '' : 's'}</span></div>
       ${macroBar(t.pct)}
@@ -475,7 +475,7 @@ function screenComidas() {
       ${meals.length ? `<ul class="timeline" style="margin-top:6px">${meals.map((m) => `
         <li class="tl" style="grid-template-columns:52px 46px 1fr auto;align-items:start">
           <span class="time" style="padding-top:12px">${hhmm(m.t)}</span>
-          ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
+          ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
           <span><span class="what">${esc(m.name)}</span>
             <span class="muted small" style="display:block;margin:2px 0 6px">C ${fmt(m.carbs)} · P ${fmt(m.prot)} · G ${fmt(m.fat)} g · ${fmt(m.kcal)} kcal</span>
             <span style="display:flex;gap:6px;flex-wrap:wrap">${glyBadges(m.ig, m.cg ?? 0, true)}</span></span>
@@ -497,9 +497,9 @@ function screenInsulina() {
   const valid = Number(insState.units) > 0 && insState.kind;
   return `<main class="screen no-actions">
     ${head('Insulina', 'Registra la insulina que te pusiste.')}
-    <div class="muted" style="font-weight:600;font-size:18px">Unidades</div>
+    <div class="muted" style="font-weight:600;font-size:15px">Unidades</div>
     <div class="units-row">
-      <label class="units-input"><input id="ins-units" type="number" inputmode="decimal" step="${db.settings.step}" min="0" max="100" placeholder="0" value="${esc(insState.units)}"><span>U</span></label>
+      <label class="units-input"><input id="ins-units" type="number" inputmode="decimal" step="${db.settings.step}" min="0" max="100" placeholder="0" value="${esc(insState.units)}" style="width:${(String(insState.units || '0').length) + 0.4}ch"><span>U</span></label>
       <div class="stepper"><button data-step="-1" aria-label="Menos">−</button><button data-step="1" aria-label="Más">+</button></div>
     </div>
     <div class="chips"><button class="chip" data-add="1">+1 U</button><button class="chip" data-add="5">+5 U</button></div>
@@ -532,8 +532,8 @@ function screenRatios() {
     ${head('Tus ratios', '', `<button class="round-btn" data-act="fuentes" aria-label="Fuentes">${ICON.help}</button>`)}
     ${hasRatios() ? `
       <span class="pill" style="color:var(--green)">${ICON.steth} Con la indicación que ingresaste</span>
-      ${since ? `<div class="muted" style="font-weight:600;font-size:18px;margin:10px 0 18px">Rige desde el ${since.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}</div>` : ''}
-      <div class="muted" style="font-weight:600;font-size:18px">Tu ratio · todo el día</div>
+      ${since ? `<div class="muted" style="font-weight:600;font-size:15px;margin:10px 0 18px">Rige desde el ${since.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}</div>` : ''}
+      <div class="muted small" style="margin-top:16px">Tu ratio · todo el día</div>
       <div class="ratio-big"><b>${fmt(s.icr, 1)}</b><span>g por 1 U</span></div>`
     : `<div class="info-box" style="margin-bottom:16px">${ICON.info}<span>Ingresa la indicación que te dio tu médico para que la app pueda calcular dosis.</span></div>`}
 
@@ -552,8 +552,8 @@ function screenRatios() {
     </div>
 
     <h3 class="muted" style="margin:22px 4px 12px">También</h3>
-    <button class="wide-tile" data-act="fuentes"><span class="circ" style="width:54px;height:54px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center">${ICON.clipboard}</span>
-      <span style="flex:1"><b style="font-size:19px">Fuentes clínicas</b><br><span class="muted">En qué se basan los cálculos</span></span>${ICON.chevron}</button>
+    <button class="wide-tile" data-act="fuentes"><span class="circ" style="width:32px;height:32px;border-radius:10px;background:var(--card-soft);display:grid;place-items:center">${ICON.clipboard}</span>
+      <span style="flex:1"><b style="font-size:15px">Fuentes clínicas</b><br><span class="muted">En qué se basan los cálculos</span></span>${ICON.chevron}</button>
   </main>`;
 }
 
@@ -582,7 +582,7 @@ function screenAjustes() {
       <label class="btn block" style="display:block;text-align:center;margin-top:10px">Importar respaldo<input type="file" id="import" accept="application/json" hidden></label>
       <button class="btn block danger" style="margin-top:10px" data-act="borrar">Borrar todo</button>
     </div>
-    <button class="wide-tile" data-act="fuentes"><span style="flex:1"><b style="font-size:19px">Fuentes clínicas</b></span>${ICON.chevron}</button>
+    <button class="wide-tile" data-act="fuentes"><span style="flex:1"><b style="font-size:15px">Fuentes clínicas</b></span>${ICON.chevron}</button>
     <p class="muted small center" style="margin-top:20px">GlucoIA 0.1 · estimaciones con Claude de Anthropic</p>
   </main>`;
 }
@@ -639,7 +639,7 @@ function learningHtml(compact = false) {
   const m = personalModel();
   if (m.n < MIN_NIGHTS) {
     return `<div class="tag" style="margin-top:${compact ? 10 : 0}px">${ICON.cap} Aprendiendo de ti</div>
-      ${compact ? '' : '<h3 style="margin:12px 0 4px;font-size:22px">Aprendiendo de ti</h3>'}
+      ${compact ? '' : '<h3 style="margin:12px 0 4px;font-size:17px">Aprendiendo de ti</h3>'}
       <p class="muted" style="margin:8px 0 0">Llevas ${m.n} ${m.n === 1 ? 'noche' : 'noches'} con datos. ${MIN_NIGHTS - m.n === 1 ? 'Con 1 noche más' : `En ${MIN_NIGHTS - m.n} noches más`} se puede activar tu modelo personal.</p>
       <div class="progress"><span style="width:${(m.n / MIN_NIGHTS) * 100}%"></span></div>
       <div class="muted small" style="text-align:right">${m.n} / ${MIN_NIGHTS} noches</div>`;
@@ -675,10 +675,10 @@ function nightCard() {
       <span class="pill ${LEVEL_CLS[r.level]}"><i class="dot"></i>${esc(r.label)}</span>
       ${r.predMin ? `<span class="muted" style="font-weight:600">Mínimo pronosticado ${r.predMin} mg/dL</span>` : ''}</div>`;
   } else {
-    body = `<div class="muted" style="font-weight:600;font-size:18px;margin-top:10px">Se calcula a las ${db.alertPrefs.nightHour}:00</div>`;
+    body = `<div class="muted" style="font-weight:600;font-size:15px;margin-top:10px">Se calcula a las ${db.alertPrefs.nightHour}:00</div>`;
   }
   return `<button class="card wide-tile" data-act="noche" style="display:block;margin-top:14px">
-    <div class="list-row"><span class="circ">${ICON.moon}</span><h3 class="grow" style="font-size:22px">Tu noche</h3>${ICON.chevron}</div>${body}
+    <div class="list-row"><span class="circ">${ICON.moon}</span><h3 class="grow" style="font-size:17px">Tu noche</h3>${ICON.chevron}</div>${body}
     <div style="margin-top:12px">${learningHtml(true)}</div></button>`;
 }
 
@@ -716,11 +716,11 @@ function openNightSheet() {
     for (let i = 0, d = today; i < 7; i++) { const n = nightSummary(db.cgm, d, TZ); if (n) past.push(n); d = prevDate(d); }
     box.innerHTML = `
       <div class="card">
-        <span class="pill ${LEVEL_CLS[r.level]}" style="font-size:20px"><i class="dot"></i>${esc(r.label)}</span>
-        ${r.predMin ? `<div class="g-big" style="margin-top:14px;align-items:baseline"><span class="g-num" style="font-size:72px">${r.predMin}</span><span class="g-unit">mg/dL</span></div>
+        <span class="pill ${LEVEL_CLS[r.level]}" style="font-size:15px"><i class="dot"></i>${esc(r.label)}</span>
+        ${r.predMin ? `<div class="g-big" style="margin-top:14px;align-items:baseline"><span class="g-num" style="font-size:44px">${r.predMin}</span><span class="g-unit">mg/dL</span></div>
           <div class="muted" style="font-weight:600">Mínimo pronosticado${r.predMinAt ? ` · ${hhmm(r.predMinAt)}` : ''}</div>` : ''}
         ${r.personal ? `<div class="muted" style="font-weight:600;margin-top:4px">Probabilidad de bajar de 70: <b style="color:var(--text)">${Math.round(r.prob * 100)}%</b> · modelo personal</div>` : ''}
-        ${r.advice ? `<p style="font-size:17px;margin:12px 0 0">${esc(r.advice)}</p>` : ''}
+        ${r.advice ? `<p style="font-size:15px;margin:12px 0 0">${esc(r.advice)}</p>` : ''}
       </div>
       ${r.points?.length ? `<div class="card" style="padding:14px 10px 6px"><h3 style="margin:0 10px 6px">Pronóstico próximas 8 h</h3>${forecastSvg(r.points)}</div>` : ''}
       <div class="card"><h3 style="margin-bottom:8px">Por qué</h3>
@@ -731,9 +731,9 @@ function openNightSheet() {
         <label class="check" style="margin:0"><input type="checkbox" data-flag="alcohol" ${flags.alcohol ? 'checked' : ''}><span>Tomé alcohol</span></label>
       </div>
       <div class="card"><h3 style="margin-bottom:6px">Tus últimas noches</h3>
-        ${past.length ? past.map((n) => { const rec = db.nights.find((x) => x.date === prevDate(n.date)); return `<div class="kv" style="padding:12px 0;font-size:16px;display:block">
+        ${past.length ? past.map((n) => { const rec = db.nights.find((x) => x.date === prevDate(n.date)); return `<div class="kv" style="padding:12px 0;font-size:14px;display:block">
           <div class="row-between"><span>${new Date(`${n.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
-          <span>mín <b style="font-size:18px">${n.min}</b> ${n.below70 ? `<small class="lvl-low">· ${n.below70} min bajo 70</small>` : '<small>· sin bajas</small>'}</span></div>
+          <span>mín <b style="font-size:15px">${n.min}</b> ${n.below70 ? `<small class="lvl-low">· ${n.below70} min bajo 70</small>` : '<small>· sin bajas</small>'}</span></div>
           ${rec ? `<div class="muted small" style="margin-top:2px">Se había pronosticado: ${esc((LEVEL_LABEL[rec.level] || '').toLowerCase())}${rec.prob != null ? ` (${Math.round(rec.prob * 100)}%)` : ''}</div>` : ''}</div>`; }).join('')
           : '<p class="muted small" style="margin:0">Aún no hay noches completas guardadas.</p>'}
       </div>
@@ -845,7 +845,7 @@ function remindersCard() {
       <input type="datetime-local" data-remv="sensor.start" value="${start ? localInputValue(start) : ''}" class="input" style="padding:8px 10px">
       <p class="muted small" style="margin:6px 0 0">${start ? `Vence: ${esc(endStr)}. Te aviso el día antes a las 20:00 y 2 h antes.` : 'Si lo dejas vacío, se usa la fecha que informa LibreLinkUp.'}</p>
     </div>
-    <h3 style="font-size:16px;margin:4px 0 8px">Otros</h3>
+    <h3 style="font-size:14px;margin:4px 0 8px">Otros</h3>
     ${r.custom.map((c) => `<div class="rem-row">
       <div style="flex:1"><b>${esc(c.text)}</b><div class="muted small">${esc(c.time)} · ${c.days?.length ? c.days.map((d) => WEEK[d]).join(' ') : 'todos los días'}</div></div>
       <button class="del" data-remdel="${c.id}" aria-label="Borrar recordatorio">${ICON.x}</button></div>`).join('')}
@@ -958,7 +958,7 @@ function bind(root) {
   const u = root.querySelector('#ins-units');
   if (u) {
     const setU = (v) => { insState.units = v > 0 ? String(Math.round(v * 10) / 10) : ''; render(); };
-    u.addEventListener('input', () => { insState.units = u.value; const sv = root.querySelector('#ins-save'); sv.disabled = !(Number(u.value) > 0); });
+    u.addEventListener('input', () => { insState.units = u.value; u.style.width = `${(u.value.length || 1) + 0.4}ch`; const sv = root.querySelector('#ins-save'); sv.disabled = !(Number(u.value) > 0); });
     root.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => setU((Number(insState.units) || 0) + Number(b.dataset.step) * db.settings.step)));
     root.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => setU((Number(insState.units) || 0) + Number(b.dataset.add))));
     root.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { insState.kind = b.dataset.kind; render(); }));
@@ -1043,7 +1043,7 @@ function openGlucoseSheet() {
   const { el, close } = openSheet(`
     <div class="sheet-head"><h2>Registrar glucosa</h2><button class="x-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
     <div style="display:flex;align-items:flex-end;gap:12px;margin-top:20px">
-      <input id="bg-v" class="big-input" type="number" inputmode="numeric" min="20" max="600" placeholder="———" style="font-size:72px;font-weight:800;width:3.4ch;padding:0">
+      <input id="bg-v" class="big-input" type="number" inputmode="numeric" min="20" max="600" placeholder="———" style="font-size:44px;font-weight:800;width:3.4ch;padding:0">
       <span class="g-unit" style="padding-bottom:12px">mg/dL</span></div>
     <div class="range-scale"><span class="lo"></span><span class="in"></span><span class="hi"></span></div>
     <div class="range-labels"><span style="left:12%">70</span><span style="left:55%">180</span></div>

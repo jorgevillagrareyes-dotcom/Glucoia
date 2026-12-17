@@ -26,16 +26,12 @@ export const ICON = {
   clipboard: s('<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>'),
 };
 
-export const LOGO = `<svg class="logo" viewBox="0 0 48 60" aria-hidden="true">
-  <defs>
-    <clipPath id="lg-drop"><path d="M24 2C24 2 4 24 4 38a20 20 0 0 0 40 0C44 24 24 2 24 2Z"/></clipPath>
-    <linearGradient id="lg-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee0e0"/><stop offset="1" stop-color="#1a8a9a"/></linearGradient>
-  </defs>
-  <g clip-path="url(#lg-drop)">
-    <rect width="48" height="60" fill="url(#lg-a)"/>
-    <path d="M-4 44 L52 14 L52 30 L-4 60Z" fill="#12283a"/>
-    <path d="M-4 40 L30 22 L30 32 L-4 50Z" fill="#7cc576"/>
-    <path d="M-4 52 L26 36 L26 44 L-4 60Z" fill="#e8c93b"/>
-    <path d="M24 0 L24 60" stroke="#0b6b53" stroke-width="0" />
-  </g>
+/**
+ * Logo de GlucoIA: una gota (glucosa) dibujada con un trazo, atravesada por una
+ * línea de pulso que se mantiene dentro del rango. Mezcla medicina y medición.
+ */
+export const LOGO = `<svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+  <rect width="48" height="48" rx="12" fill="#0f766e"/>
+  <path d="M24 9.5C24 9.5 13.5 21.2 13.5 28.8a10.5 10.5 0 0 0 21 0C34.5 21.2 24 9.5 24 9.5Z" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M16.5 30h4.2l2.1-4.6 3.4 8.4 2.2-5.6 1.2 1.8h2" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
