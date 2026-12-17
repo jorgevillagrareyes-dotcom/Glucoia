@@ -265,6 +265,7 @@ function render() {
     </nav>`;
   root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }));
   bind(root);
+  if (ui.page) drawPage();
 }
 
 function head(title, sub, right = '') {
@@ -323,7 +324,7 @@ function screenDiario() {
 
     <div class="card">
       <div class="list-row">
-        <span class="circ">${ICON.run}</span>
+        <span class="circ tint t-green">${ICON.run}</span>
         <div class="grow"><h3>Modo ejercicio</h3>${ex ? `<div class="muted small">Dosis −${ex}% hasta ${hhmm(db.exercise.until)}</div>` : ''}</div>
         <span class="tag ${ex ? 'on' : ''}"><i class="dot" style="width:8px;height:8px"></i>${ex ? 'Activo' : 'Inactivo'}</span>
       </div>
@@ -513,10 +514,10 @@ function screenComidas() {
     <h2 style="margin-bottom:14px">Registrar comida</h2>
     <button class="hero-action" data-act="foto"><span class="ico">${ICON.camera}</span><span style="flex:1"><b>Foto con IA</b><span>Saca una foto a tu plato</span></span>${ICON.chevron}</button>
     <div class="tile-grid">
-      <button class="tile" data-act="describir"><span class="circ">${ICON.pencil}</span><b>Describir con IA</b><span>Escribe lo que comiste</span></button>
-      <button class="tile" data-act="barcode"><span class="circ">${ICON.scan}</span><b>Código de barras</b><span>Escanea el envase</span></button>
+      <button class="tile" data-act="describir"><span class="circ tint t-violet">${ICON.pencil}</span><b>Describir con IA</b><span>Escribe lo que comiste</span></button>
+      <button class="tile" data-act="barcode"><span class="circ tint t-amber">${ICON.scan}</span><b>Código de barras</b><span>Escanea el envase</span></button>
     </div>
-    <button class="wide-tile" data-act="manual"><span class="circ" style="width:32px;height:32px;border-radius:10px;background:var(--card-soft);display:grid;place-items:center">${ICON.plusCircle}</span>
+    <button class="wide-tile" data-act="manual"><span class="circ tint t-teal" style="width:32px;height:32px;border-radius:10px;background:var(--card-soft);display:grid;place-items:center">${ICON.plusCircle}</span>
       <span style="flex:1"><b style="font-size:15px">Ya sé los carbos</b><br><span class="muted">Escribe los gramos</span></span>${ICON.chevron}</button>
 
     <div class="section-title"><h2>Frecuentes</h2>${(db.favorites || []).length ? `<button class="link" data-act="fav-edit">${ui.favEdit ? 'Listo' : 'Editar'}</button>` : ''}</div>
@@ -630,33 +631,116 @@ function screenRatios() {
 /* ---------- Ajustes ---------- */
 
 function screenAjustes() {
+  const r = db.reminders;
+  const remCount = (r.basal.on ? 1 : 0) + (r.sensor.on ? 1 : 0) + r.custom.length;
+  const notifOn = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  const sensorOk = Boolean(ui.glucose?.current) && !ui.glucose?.mock;
+  const bk = ui.backupMeta ? ago(ui.backupMeta.savedAt) : null;
+  const dot = (ok) => `<i class="sdot ${ok ? 'on' : ''}"></i>`;
+  const row = (key, icon, tint, label, value = '', extra = '') => `
+    <button class="srow" data-page="${key}">
+      <span class="tint ${tint}">${icon}</span>
+      <span class="srow-label">${label}</span>
+      <span class="srow-value">${value}</span>${extra}${ICON.chevron}
+    </button>`;
   return `<main class="screen no-actions">
     ${head('Ajustes')}
-    <div class="card">
-      <h3 style="margin-bottom:10px">Aviso</h3>
-      <label class="check"><input type="checkbox" id="accept" ${db.accepted ? 'checked' : ''}>
-        <span>Entiendo que GlucoIA no es un dispositivo médico: los carbohidratos que estima Claude y las dosis que calcula son sugerencias que pueden equivocarse, y reviso cada dosis antes de ponérmela.</span></label>
+    <div class="hero-card">
+      ${LOGO.replace('class="logo"', 'class="logo logo-lg"')}
+      <div style="flex:1;min-width:0">
+        <b>GlucoIA</b>
+        <div class="status-line">
+          <span>${dot(sensorOk)}Sensor</span>
+          <span>${dot(notifOn)}Alertas</span>
+          <span>${dot(Boolean(ui.backupMeta))}Respaldo</span>
+        </div>
+      </div>
     </div>
-    ${notifCard()}
-    ${remindersCard()}
-    ${reportCard()}
-    ${cloudCard()}
-    ${shortcutsCard()}
-    <div class="card">
-      <h3 style="margin-bottom:6px">Conexión</h3>
-      <p class="muted small" style="margin:0 0 14px">${ui.glucose ? (ui.glucose.mock ? 'Modo de prueba (datos simulados).' : 'FreeStyle Libre conectado vía LibreLinkUp.') : esc(ui.gError || 'Sin conexión con LibreLinkUp todavía.')}</p>
-      <button class="btn block" data-act="cambiar-pin">Cambiar PIN</button>
+
+    <div class="group-title">Alertas</div>
+    <div class="group">
+      ${row('notificaciones', ICON.bell, 't-rose', 'Notificaciones', notifOn ? 'Activadas' : 'Desactivadas')}
+      ${row('recordatorios', ICON.clock, 't-amber', 'Recordatorios', remCount ? `${remCount} activo${remCount === 1 ? '' : 's'}` : 'Ninguno')}
     </div>
-    <div class="card">
-      <h3 style="margin-bottom:12px">Tus datos</h3>
-      <p class="muted small" style="margin:0 0 14px">Se guarda en este teléfono. Si conectas Upstash (para notificaciones), tu indicación y las dosis y comidas de las últimas 48 h se copian también a tu base de datos. Exporta un respaldo de vez en cuando.</p>
-      <button class="btn block" data-act="exportar">Exportar respaldo (JSON)</button>
-      <label class="btn block" style="display:block;text-align:center;margin-top:10px">Importar respaldo<input type="file" id="import" accept="application/json" hidden></label>
-      <button class="btn block danger" style="margin-top:10px" data-act="borrar">Borrar todo</button>
+
+    <div class="group-title">Tus datos</div>
+    <div class="group">
+      ${row('informe', ICON.file, 't-indigo', 'Informe PDF', 'Para tu control')}
+      ${row('respaldo', ICON.cloud, 't-sky', 'Respaldo y datos', bk || '—')}
     </div>
-    <button class="wide-tile" data-act="fuentes"><span style="flex:1"><b style="font-size:15px">Fuentes clínicas</b></span>${ICON.chevron}</button>
-    <p class="muted small center" style="margin-top:20px">GlucoIA 0.1 · estimaciones con Claude de Anthropic</p>
+
+    <div class="group-title">En tu iPhone</div>
+    <div class="group">
+      ${row('widget', ICON.widget, 't-violet', 'Widget y Siri')}
+    </div>
+
+    <div class="group-title">GlucoIA</div>
+    <div class="group">
+      ${row('aviso', ICON.shield, 't-teal', 'Aviso de uso', db.accepted ? 'Aceptado' : '<span class="lvl-low">Pendiente</span>')}
+      ${row('conexion', ICON.plug, 't-green', 'Conexión y PIN', sensorOk ? 'Conectado' : ui.glucose?.mock ? 'Prueba' : 'Sin datos')}
+      ${row('fuentes', ICON.book, 't-slate', 'Fuentes clínicas')}
+    </div>
+
+    <p class="muted small center" style="margin-top:24px">GlucoIA 0.1 · estimaciones con Claude de Anthropic</p>
   </main>`;
+}
+
+/* ---------- Páginas de Ajustes ---------- */
+
+const PAGES = {
+  notificaciones: { title: 'Notificaciones', html: () => notifCard() },
+  recordatorios: { title: 'Recordatorios', html: () => remindersCard() },
+  informe: { title: 'Informe PDF', html: () => reportCard() },
+  respaldo: {
+    title: 'Respaldo y datos',
+    html: () => `${cloudCard()}
+      <div class="card">
+        <h3 style="margin-bottom:6px">Archivo</h3>
+        <p class="muted small" style="margin:0 0 12px">Una copia en un archivo, por si quieres guardarla tú.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button class="btn" data-act="exportar">Exportar</button>
+          <label class="btn" style="text-align:center">Importar<input type="file" id="import" accept="application/json" hidden></label>
+        </div>
+      </div>
+      <button class="btn block danger" data-act="borrar" style="margin-top:6px">Borrar todos los datos del teléfono</button>`,
+  },
+  widget: { title: 'Widget y Siri', html: () => shortcutsCard() },
+  aviso: {
+    title: 'Aviso de uso',
+    html: () => `<div class="card"><h3 style="margin-bottom:10px">Aviso</h3>
+      <label class="check" style="margin:0"><input type="checkbox" id="accept" ${db.accepted ? 'checked' : ''}>
+        <span>Entiendo que GlucoIA no es un dispositivo médico: los carbohidratos que estima Claude y las dosis que calcula son sugerencias que pueden equivocarse, y reviso cada dosis antes de ponérmela.</span></label></div>
+      <p class="muted small" style="margin:4px 4px 0">La dosis sugerida solo aparece después de aceptar este aviso.</p>`,
+  },
+  conexion: {
+    title: 'Conexión y PIN',
+    html: () => `<div class="card"><h3 style="margin-bottom:6px">Sensor</h3>
+      <p class="muted small" style="margin:0">${ui.glucose ? (ui.glucose.mock ? 'Modo de prueba (datos simulados).' : `FreeStyle Libre vía LibreLinkUp · última lectura ${ago(ui.glucose.current?.t || Date.now())}.`) : esc(ui.gError || 'Sin conexión con LibreLinkUp todavía.')}</p></div>
+      <div class="card"><h3 style="margin-bottom:6px">PIN</h3>
+      <p class="muted small" style="margin:0 0 12px">El PIN se configura en Vercel (APP_PIN). Si lo cambiaste allá, vuelve a ingresarlo aquí.</p>
+      <button class="btn block" data-act="cambiar-pin">Ingresar PIN de nuevo</button></div>`,
+  },
+};
+
+function openSettingsPage(key) {
+  if (key === 'fuentes') return openSources();
+  const pg = PAGES[key]; if (!pg) return;
+  const { el } = openSheet(`
+    <div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>${pg.title}</h2><span></span></div>
+    <div id="sp" class="settings-page"></div>`, { full: true, onClose: () => { ui.page = null; } });
+  ui.page = { key, el };
+  drawPage();
+}
+function drawPage() {
+  if (!ui.page || !document.body.contains(ui.page.el)) { ui.page = null; return; }
+  const box = ui.page.el.querySelector('#sp');
+  const y = ui.page.el.scrollTop;
+  box.innerHTML = PAGES[ui.page.key].html();
+  // Si el primer título repite el de la página, se oculta.
+  const h = box.querySelector('.card:first-child > h3:first-child');
+  if (h && PAGES[ui.page.key].title.toLowerCase().slice(0, 6) === h.textContent.trim().toLowerCase().slice(0, 6)) h.remove();
+  bind(box);
+  ui.page.el.scrollTop = y;
 }
 
 /* ---------- Tu noche ---------- */
@@ -750,7 +834,7 @@ function nightCard() {
     body = `<div class="muted" style="font-weight:600;font-size:15px;margin-top:10px">Se calcula a las ${db.alertPrefs.nightHour}:00</div>`;
   }
   return `<button class="card wide-tile" data-act="noche" style="display:block;margin-top:14px">
-    <div class="list-row"><span class="circ">${ICON.moon}</span><h3 class="grow" style="font-size:17px">Tu noche</h3>${ICON.chevron}</div>${body}
+    <div class="list-row"><span class="circ tint t-indigo">${ICON.moon}</span><h3 class="grow" style="font-size:17px">Tu noche</h3>${ICON.chevron}</div>${body}
     <div style="margin-top:12px">${learningHtml(true)}</div></button>`;
 }
 
@@ -823,7 +907,7 @@ function openNightSheet() {
 
 function weeklyCard() {
   return `<button class="card wide-tile" data-act="semana" style="display:flex;margin-top:10px">
-    <span class="circ">${ICON.calendar}</span><span style="flex:1"><b>Tu semana</b><br><span class="muted small">Resumen de los domingos con Claude</span></span>${ICON.chevron}</button>`;
+    <span class="circ tint t-sky">${ICON.calendar}</span><span style="flex:1"><b>Tu semana</b><br><span class="muted small">Resumen de los domingos con Claude</span></span>${ICON.chevron}</button>`;
 }
 
 function openWeekly() {
@@ -1125,6 +1209,7 @@ function bind(root) {
     save(); render();
   }));
   root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => action(b.dataset.act)));
+  root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => openSettingsPage(b.dataset.page)));
   root.querySelectorAll('[data-dayshift]').forEach((b) => b.addEventListener('click', () => {
     const next = shiftDay(ui.macroDay || todayStr(), Number(b.dataset.dayshift));
     if (next > todayStr()) return;
@@ -1163,7 +1248,7 @@ function bind(root) {
   // Ajustes
   root.querySelector('#accept')?.addEventListener('change', (e) => { db.accepted = e.target.checked; save(); });
   if (root.querySelector('#rem-add')) wireReminders(root);
-  if (root.querySelector('#bk-status') && ui.server !== false && !ui.backupMetaLoaded) {
+  if ((root.querySelector('#bk-status') || root.querySelector('[data-page="respaldo"]')) && ui.server !== false && !ui.backupMetaLoaded) {
     ui.backupMetaLoaded = true;
     api('/api/backup?meta=1').then((r) => { if (r.meta) { ui.backupMeta = r.meta; if (ui.tab === 'ajustes' && !document.querySelector('.sheet')) render(); } }).catch(() => {});
   }

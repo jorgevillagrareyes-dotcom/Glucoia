@@ -366,3 +366,35 @@ details summary::-webkit-details-marker { display: none; }
 details summary::before { content: '›'; display: inline-block; margin-right: 6px; transition: transform .15s; }
 details[open] summary::before { transform: rotate(90deg); }
 code { font: 12px ui-monospace, Menlo, monospace; background: var(--card-soft); padding: 1px 5px; border-radius: 5px; word-break: break-all; }
+
+/* ---------- Tonalidades (íconos sobre fondos suaves) ---------- */
+.tint { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; }
+.tint svg { width: 16px; height: 16px; }
+.t-teal { background: #e2f3ef !important; color: #0f766e !important; }
+.t-green { background: #e7f4e4 !important; color: #3f7d2c !important; }
+.t-sky { background: #e2eff9 !important; color: #2a6fa8 !important; }
+.t-indigo { background: #e9ebfa !important; color: #4a55b8 !important; }
+.t-violet { background: #f0e9fa !important; color: #7448b8 !important; }
+.t-rose { background: #fbe9ec !important; color: #bf3a55 !important; }
+.t-amber { background: #fbf0dd !important; color: #a8650b !important; }
+.t-slate { background: #eef0f2 !important; color: #4f5b66 !important; }
+.tile .circ.tint, .list-row .circ.tint, .wide-tile .circ.tint { border-radius: 10px; }
+
+/* ---------- Ajustes ---------- */
+.hero-card {
+  display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 18px; margin-bottom: 6px;
+  background: linear-gradient(135deg, #e6f4f1 0%, #eef3fa 60%, #f5f1fa 100%); border: 1px solid #e3ebea;
+}
+.hero-card b { font-size: var(--fs-lg); font-weight: 600; }
+.logo-lg { width: 44px !important; height: 44px !important; }
+.status-line { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.status-line span { display: inline-flex; align-items: center; gap: 5px; }
+.sdot { width: 7px; height: 7px; border-radius: 50%; background: #c9cfd4; display: inline-block; }
+.sdot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(15, 118, 110, .12); }
+.group-title { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin: 22px 4px 8px; }
+.group { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.srow { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 0; background: none; text-align: left; cursor: pointer; font-size: var(--fs-md); }
+.srow:active { background: var(--card-soft); }
+.srow + .srow::before { content: ""; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--line); }
+.srow-label { flex: 1; min-width: 0; }
+.srow-value { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
