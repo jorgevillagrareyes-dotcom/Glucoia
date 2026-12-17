@@ -1,6 +1,6 @@
 // Service worker: guarda la app para abrir rápido; los datos (/api) siempre van a la red.
-const CACHE = 'glucoia-v4';
-const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/js/learn.js', '/js/nutri.js', '/icons/icon-192.png'];
+const CACHE = 'glucoia-v5';
+const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/js/learn.js', '/js/nutri.js', '/js/report.js', '/js/pdf.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -32,7 +32,7 @@ self.addEventListener('push', (e) => {
     requireInteraction: Boolean(d.requireInteraction),
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    data: { url: d.tag === 'night' ? '/?noche=1' : '/' },
+    data: { url: d.url || (d.tag === 'night' ? '/?noche=1' : '/') },
   }));
 });
 self.addEventListener('notificationclick', (e) => {

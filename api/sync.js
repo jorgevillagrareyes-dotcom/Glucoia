@@ -21,7 +21,8 @@ export default async function handler(req, res) {
   const state = {
     settings: b.settings || {},
     doses: recent(b.doses, 48).map(({ t, units, kind }) => ({ t, units: Number(units) || 0, kind })),
-    meals: recent(b.meals, 24).map(({ t, carbs, absorption }) => ({ t, carbs: Number(carbs) || 0, absorption })),
+    meals: recent(b.meals, 24).map(({ id, t, carbs, absorption }) => ({ id: String(id || '').slice(0, 20), t, carbs: Number(carbs) || 0, absorption })),
+    reminders: b.reminders && typeof b.reminders === 'object' ? b.reminders : {},
     exercise: b.exercise || null,
     flags: b.flags || null,
     prefs: b.prefs || {},

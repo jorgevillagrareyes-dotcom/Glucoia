@@ -10,6 +10,11 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 - **Registro** de comidas, insulina rápida y basal, y glucosa manual. Tiempo en rango (7 días) y GMI (14 días) a medida que se acumulan datos.
 - **Tu noche**: a las 23:00 proyecta tu glucosa de las próximas 8 h (insulina activa, carbohidratos por absorber y tendencia) y suma factores de riesgo de baja nocturna. En la mañana compara con lo que pasó.
 - **Notificaciones push** en el iPhone: muy baja (<54, siempre), baja, baja prevista en 30 min, alta, sin lecturas y el resultado de Tu noche.
+- **Código de barras**: escanea el envase con la cámara (o escribe el código); los datos vienen de [Open Food Facts](https://world.openfoodfacts.org) y Claude estima el IG. Si el producto no está, foto de la etiqueta nutricional y Claude la lee.
+- **Comidas frecuentes**: guarda una comida y repítela con un toque; también puedes repetir cualquier comida del historial.
+- **Aviso de bolo**: notificación si registras una comida (≥ 15 g) y a los 20 min no hay insulina rápida anotada, o si la glucosa sube ≥ 50 mg/dL en una hora sobre 180 sin comida ni dosis registradas.
+- **Recordatorios**: insulina basal (avisa a la hora y otra vez 1 h después si no está registrada), cambio de sensor (día antes a las 20:00 y 2 h antes) y recordatorios propios por día de la semana.
+- **Informe PDF** para tus controles: tiempo en rangos con metas del consenso, GMI, variabilidad, uso del sensor, perfil AGP, hipoglucemias, insulina, alimentación, indicación y detalle por día. Se arma en el teléfono y se comparte desde el menú de iOS.
 - **Fuentes clínicas** dentro de la app.
 
 > GlucoIA no es un dispositivo médico. Las estimaciones y dosis son sugerencias: revisa cada dosis y usa los parámetros que te indicó tu equipo tratante.
@@ -85,12 +90,17 @@ api/glucose.js        LibreLinkUp → glucosa actual + 12 h
 api/analyze.js        Foto/descripción → Claude → JSON nutricional
 api/sync.js           Teléfono → Redis (indicación, dosis, comidas, preferencias)
 api/push.js           Suscripción Web Push, clave pública, prueba
-api/cron.js           Cada 5 min: sensor → historial → alertas → Tu noche
+api/cron.js           Cada 5 min: sensor → historial → alertas, aviso de bolo, recordatorios → Tu noche
+api/food.js           Código de barras → Open Food Facts + IG estimado por Claude
 lib/alerts.js         Qué alerta mandar y cada cuánto repetirla
 lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
 public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
 public/js/learn.js    Modelo personal de Tu noche (aprende de tus noches)
 public/js/nutri.js    IG, carga glucémica y totales de macros
+public/js/report.js   Métricas del informe (TIR, GMI, CV, AGP, hipoglucemias)
+public/js/pdf.js      Informe PDF con jsPDF
+lib/reminders.js      Recordatorios de basal, sensor y propios
+public/vendor/        ZXing (Apache-2.0) y jsPDF (MIT)
 lib/librelinkup.js    Cliente LibreLinkUp (login, región, Account-Id, gráfico)
 lib/nutrition.js      Prompt y esquema de Claude (tool use)
 lib/auth.js           Verificación del PIN
@@ -104,3 +114,5 @@ test/                 node --test
 - LibreLinkUp no tiene API pública: GlucoIA usa la misma interfaz que la app oficial. Si Abbott la cambia puede dejar de funcionar (a veces basta subir `LIBRE_VERSION`). Si pide aceptar términos nuevos, ábrelos en la app LibreLinkUp.
 - LibreLinkUp entrega solo las últimas ~12 h; el historial para tiempo en rango y GMI se acumula en el teléfono cada vez que abres la app.
 - La insulina activa solo considera las dosis registradas en GlucoIA.
+- El servidor guarda 90 días de lecturas (cada 5 min los últimos 14 días, cada 15 min el resto); el teléfono descarga solo lo nuevo.
+- En etiquetas chilenas, "hidratos de carbono disponibles" ya excluye la fibra.

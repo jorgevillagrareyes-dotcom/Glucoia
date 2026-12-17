@@ -119,3 +119,46 @@ test('bolo excesivo para la comida pronostica baja', () => {
   const f = forecast({ bg: 120, now: NOW, settings: S, meals: [{ t: ago(60), carbs: 40, absorption: 'media' }], doses: [{ t: ago(60), units: 6, kind: 'rapid' }] });
   assert.ok(f.min.v < 120 - 50);
 });
+
+/* ---------- Aviso de bolo y recordatorios ---------- */
+import { decideBolusAlerts } from '../lib/alerts.js';
+import { dueReminders } from '../lib/reminders.js';
+
+test('comida sin dosis avisa una vez entre 20 y 90 min', () => {
+  const meals = [{ id: 'm1', t: ago(30), carbs: 50 }];
+  assert.equal(decideBolusAlerts({ now: NOW, meals, prefs: P })[0].type, 'mealbolus');
+  assert.equal(decideBolusAlerts({ now: NOW, meals, prefs: P, sentMeals: ['m1'] }).length, 0);
+  assert.equal(decideBolusAlerts({ now: NOW, meals, doses: [{ t: ago(35), units: 5, kind: 'rapid' }], prefs: P }).length, 0);
+  assert.equal(decideBolusAlerts({ now: NOW, meals: [{ id: 'm2', t: ago(10), carbs: 50 }], prefs: P }).length, 0);
+  assert.equal(decideBolusAlerts({ now: NOW, meals: [{ id: 'm3', t: ago(30), carbs: 8 }], prefs: P }).length, 0);
+  assert.equal(decideBolusAlerts({ now: NOW, meals, prefs: { ...P, bolusOn: false } }).length, 0);
+});
+
+test('subida sin comida ni dosis', () => {
+  const cgm = [{ t: ago(60), v: 130 }, { t: ago(30), v: 170 }, { t: ago(1), v: 205 }];
+  const a = decideBolusAlerts({ now: NOW, current: { t: ago(1), v: 205 }, cgm, prefs: P });
+  assert.equal(a[0].type, 'rise');
+  assert.equal(decideBolusAlerts({ now: NOW, current: { t: ago(1), v: 205 }, cgm, prefs: P, meals: [{ id: 'x', t: ago(100), carbs: 60 }] }).filter((x) => x.type === 'rise').length, 0);
+  assert.equal(decideBolusAlerts({ now: NOW, current: { t: ago(1), v: 205 }, cgm, prefs: P, last: { rise: NOW - 3600000 } }).length, 0);
+});
+
+test('recordatorio de basal a la hora y 1 h después si no está registrada', () => {
+  const rem = { basal: { on: true, time: '23:00', name: 'Tresiba' } };
+  const a = dueReminders({ now: NOW, reminders: rem });
+  assert.equal(a.length, 1); assert.match(a[0].title, /Tresiba/);
+  assert.equal(dueReminders({ now: NOW, reminders: rem, sent: { [a[0].key]: NOW } }).length, 0);
+  assert.equal(dueReminders({ now: NOW, reminders: rem, doses: [{ t: ago(60), units: 20, kind: 'basal' }] }).length, 0);
+  assert.equal(dueReminders({ now: NOW + 60 * 60000, reminders: rem })[0].key.endsWith('basal2'), true);
+  assert.equal(dueReminders({ now: NOW + 30 * 60000, reminders: rem }).length, 0);
+});
+
+test('recordatorio de sensor y personalizados', () => {
+  // Sensor que vence 26 h después de NOW (23:00) → el día anterior a las 20:00 sería hoy a las 20:00 (fuera de ventana a las 23:00)
+  const start = NOW - 14 * 86400000 + 2 * 3600000; // vence en 2 h
+  const s = dueReminders({ now: NOW, reminders: { sensor: { on: true, start, days: 14 } } });
+  assert.match(s[0].title, /2 horas/);
+  const c = dueReminders({ now: NOW, reminders: { custom: [{ id: 'a', text: 'Cambiar aguja', time: '23:00', days: [] }] } });
+  assert.equal(c[0].body, 'Cambiar aguja');
+  const wd = new Date('2026-12-16T12:00:00Z').getUTCDay();
+  assert.equal(dueReminders({ now: NOW, reminders: { custom: [{ id: 'a', text: 'x', time: '23:00', days: [(wd + 1) % 7] }] } }).length, 0);
+});

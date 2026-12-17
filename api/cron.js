@@ -1,7 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { storeAvailable, getJSON, setJSON } from '../lib/store.js';
 import { readSensor, storeHistory } from '../lib/glucose-source.js';
-import { decideAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
+import { decideAlerts, decideBolusAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
+import { dueReminders } from '../lib/reminders.js';
 import { sendToAll } from '../lib/push.js';
 import { forecast, nightRisk, localParts } from '../public/js/forecast.js';
 import { snapshot, resolveNight, fitModel } from '../public/js/learn.js';
@@ -51,7 +52,29 @@ export default async function handler(req, res) {
       last[a.type] = now;
       report.alerts.push(a.type);
     }
+    // Aviso de bolo: comida sin dosis o subida sin comida ni dosis.
+    const sentMeals = await getJSON('bolus-sent', []);
+    const ba = decideBolusAlerts({ now, current, cgm, doses: state.doses || [], meals: state.meals || [], prefs, last, sentMeals });
+    for (const a of ba) {
+      await sendToAll({ title: a.title, body: a.body, tag: a.type, url: '/?tab=insulina' }, { urgency: 'normal', ttl: 1800 });
+      if (a.mealId) sentMeals.push(a.mealId); else last[a.type] = now;
+      report.alerts.push(a.type);
+    }
+    if (ba.some((a) => a.mealId)) await setJSON('bolus-sent', sentMeals.slice(-50));
     await setJSON('alert-last', last);
+  }
+
+  // Recordatorios: basal, sensor y personalizados.
+  const sent = await getJSON('reminders-sent', {});
+  const due = dueReminders({ now, tz, reminders: state.reminders || {}, doses: state.doses || [], sensorActivated: g?.sensorActivated || null, sent });
+  for (const r of due) {
+    await sendToAll({ title: r.title, body: r.body, tag: r.key, url: r.url || '/' }, { urgency: 'normal', ttl: 3600 });
+    sent[r.key] = now;
+    report.alerts.push('reminder');
+  }
+  if (due.length) {
+    for (const k of Object.keys(sent)) if (now - sent[k] > 3 * 86400000) delete sent[k];
+    await setJSON('reminders-sent', sent);
   }
 
   // Modelo personal: completa las noches que ya terminaron con lo que marcó el sensor.

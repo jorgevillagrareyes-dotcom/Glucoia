@@ -12,6 +12,7 @@ const handlers = {
   '/api/sync': (await import('../api/sync.js')).default,
   '/api/push': (await import('../api/push.js')).default,
   '/api/cron': (await import('../api/cron.js')).default,
+  '/api/food': (await import('../api/food.js')).default,
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
 
