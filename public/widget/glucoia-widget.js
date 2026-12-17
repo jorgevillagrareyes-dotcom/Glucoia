@@ -54,6 +54,16 @@ function sparkImage(values, w, h, color) {
   return ctx.getImage();
 }
 
+// "hace X min" que el propio iOS mantiene al día aunque el widget no se haya refrescado.
+function liveAgo(stack, iso, size, color) {
+  const d = stack.addDate(new Date(iso));
+  d.applyRelativeStyle();
+  d.font = Font.regularRoundedSystemFont(size);
+  d.textColor = color;
+  d.lineLimit = 1;
+  return d;
+}
+
 function text(stack, s, size, color, weight = "regular") {
   const t = stack.addText(s);
   t.font = weight === "bold" ? Font.boldRoundedSystemFont(size) : weight === "semibold" ? Font.semiboldRoundedSystemFont(size) : Font.regularRoundedSystemFont(size);
@@ -67,7 +77,7 @@ async function build() {
   const fam = config.widgetFamily || "small";
   const w = new ListWidget();
   w.url = BASE;
-  w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
+  w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000); // iOS decide cuándo (normalmente cada 5–15 min)
   const pin = await getPin();
   let d = null; let err = null;
   if (!pin) err = "Abre el script en Scriptable para ingresar tu PIN";
@@ -93,7 +103,9 @@ async function build() {
     const r = s.addStack(); r.centerAlignContent();
     text(r, `${d.v}`, 24, Color.white(), "bold"); r.addSpacer(4);
     text(r, `${d.arrow} mg/dL`, 13, Color.white());
-    text(s, `${ago}${iob}`, 11, Color.white());
+    const line = s.addStack(); line.centerAlignContent();
+    liveAgo(line, d.t, 11, Color.white());
+    if (iob) text(line, iob, 11, Color.white());
     return w;
   }
 
@@ -111,7 +123,9 @@ async function build() {
   const row = left.addStack(); row.bottomAlignContent();
   text(row, String(d.v), fam === "small" ? 40 : 44, C.text, "bold"); row.addSpacer(4);
   text(row, d.arrow, 22, col, "semibold");
-  text(left, `mg/dL · ${ago}`, 11, C.muted);
+  const meta = left.addStack(); meta.centerAlignContent();
+  text(meta, "mg/dL · ", 11, C.muted);
+  liveAgo(meta, d.t, 11, C.muted);
   if (fam !== "small") {
     main.addSpacer(12);
     const right = main.addStack(); right.layoutVertically();
