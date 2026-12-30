@@ -14,6 +14,7 @@ import { mealResponse, rankMeals, goalDays, detectPatterns } from './patterns.js
 /* ================= Estado y almacenamiento ================= */
 
 const KEY = 'glucoia.v1';
+const KEY_CGM = 'glucoia.v1.cgm'; // el historial del sensor va aparte: es lo más pesado y cambia solo con lecturas nuevas
 const blank = () => ({
   pin: '',
   settings: { ...DEFAULT_SETTINGS },
@@ -39,17 +40,27 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!raw) return blank();
     const b = blank();
+    const cgm = JSON.parse(localStorage.getItem(KEY_CGM) || 'null');
+    if (Array.isArray(cgm)) raw.cgm = cgm;
+    cgmSig = sigOf(raw.cgm);
     return { ...b, ...raw, settings: { ...b.settings, ...(raw.settings || {}) }, alertPrefs: { ...b.alertPrefs, ...(raw.alertPrefs || {}) } };
   } catch { return blank(); }
 }
+var cgmSig; // se fija en load(), que corre antes de esta línea
+function sigOf(cgm) { return Array.isArray(cgm) && cgm.length ? `${cgm.length}|${cgm[0].t}|${cgm[cgm.length - 1].t}` : '0'; }
 function save() {
   scheduleSync();
   scheduleBackup();
-  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  const sig = sigOf(db.cgm);
+  if (sig !== cgmSig) {
+    try { localStorage.setItem(KEY_CGM, JSON.stringify(db.cgm)); cgmSig = sig; } catch { /* sin espacio: se reintenta en el próximo guardado */ }
+  }
+  const json = () => JSON.stringify({ ...db, cgm: undefined });
+  try { localStorage.setItem(KEY, json()); }
   catch {
     // Si se llena, se quitan las miniaturas más antiguas.
     db.meals.slice(0, -30).forEach((m) => { m.thumb = null; });
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar en el teléfono.'); }
+    try { localStorage.setItem(KEY, json()); } catch { toast('No se pudo guardar en el teléfono.'); }
   }
 }
 
@@ -209,11 +220,24 @@ function currentBg() {
   return s || mm;
 }
 
+/** Agrega lecturas nuevas; devuelve cuántas agregó. Solo compara con el tramo reciente, no con los 90 días. */
 function mergeCgm(points) {
-  const seen = new Set(db.cgm.map((p) => p.t));
-  for (const p of points) if (!seen.has(p.t)) db.cgm.push(p);
-  const cutoff = Date.now() - 90 * 86400000;
-  db.cgm = db.cgm.filter((p) => new Date(p.t).getTime() >= cutoff).sort((a, b) => a.t.localeCompare(b.t));
+  const fresh = (points || []).filter((p) => p && p.t).sort((a, b) => a.t.localeCompare(b.t));
+  if (!fresh.length) return 0;
+  const minT = fresh[0].t;
+  const seen = new Set();
+  for (let i = db.cgm.length - 1; i >= 0 && db.cgm[i].t >= minT; i--) seen.add(db.cgm[i].t);
+  const last = db.cgm.length ? db.cgm[db.cgm.length - 1].t : '';
+  let added = 0; let outOfOrder = false;
+  for (const p of fresh) {
+    if (seen.has(p.t)) continue;
+    if (p.t < last) outOfOrder = true;
+    db.cgm.push({ t: p.t, v: p.v }); seen.add(p.t); added++;
+  }
+  if (outOfOrder) db.cgm.sort((a, b) => a.t.localeCompare(b.t));
+  const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+  if (db.cgm.length && db.cgm[0].t < cutoff) { const i = db.cgm.findIndex((p) => p.t >= cutoff); db.cgm = i < 0 ? [] : db.cgm.slice(i); }
+  return added;
 }
 
 /** Pide al servidor solo el historial que el teléfono aún no tiene. */
@@ -224,10 +248,13 @@ function sinceParam() {
 
 async function refreshGlucose() {
   ui.loading = true; paintRefresh();
+  let quiet = false;
   try {
     const g = await api(`/api/glucose?since=${encodeURIComponent(sinceParam())}`);
+    const sameReading = ui.glucose?.current?.t && ui.glucose.current.t === g.current?.t && !ui.gError;
     ui.glucose = g; ui.gError = '';
-    mergeCgm([...(g.history || []), ...(g.stored || [])]);
+    const added = mergeCgm([...(g.history || []), ...(g.stored || [])]);
+    if (!added && sameReading) { quiet = true; return; } // nada nuevo: no se vuelve a dibujar
     updateNights();
     save();
   } catch (e) {
@@ -235,7 +262,7 @@ async function refreshGlucose() {
     ui.gError = e.message;
   } finally {
     ui.loading = false;
-    if (!document.querySelector('.sheet')) render(); else paintRefresh();
+    if (!quiet && !document.querySelector('.sheet')) render(); else paintRefresh();
   }
 }
 function paintRefresh() { const b = $('#refresh'); if (b) b.classList.toggle('spin', ui.loading); }
@@ -538,58 +565,62 @@ function responseHtml(r) {
 function responseRankCard() {
   const since = Date.now() - 14 * 86400000;
   const rows = db.meals.filter((m) => new Date(m.t).getTime() >= since).map((m) => ({ m, res: mealRes(m) }));
-  const { worst, best, count } = rankMeals(rows, 3);
+  const { worst, count } = rankMeals(rows, 3);
   if (count < 3) return '';
-  const li = (r) => `<li><span class="grade g-${r.res.grade}"><i></i></span><span class="grow">${esc(r.m.name)}<span class="muted small" style="display:block">${esc(dayLabel(dayOf(r.m.t)))} ${hhmm(r.m.t)} · ${fmt(r.m.carbs)} g carbos</span></span><b>+${r.res.rise}</b></li>`;
+  const li = (r) => `<li><span class="grade g-${r.res.grade}"><i></i></span><span class="grow">${esc(r.m.name)}<span class="muted small" style="display:block">${esc(dayLabel(dayOf(r.m.t)))} · ${fmt(r.m.carbs)} g carbos</span></span><b>+${r.res.rise}</b></li>`;
   return `<div class="card">
-    <h3 style="margin-bottom:4px">Cómo te sientan tus comidas</h3>
-    <p class="muted small" style="margin:0 0 10px">Últimos 14 días · ${count} comidas con datos del sensor · subida en mg/dL desde antes de comer hasta el pico</p>
-    <div class="muted small" style="font-weight:600">Las que más te subieron</div>
+    <div class="row-between"><h3>Las comidas que más te subieron</h3><span class="muted small">14 días</span></div>
     <ul class="rank">${worst.map(li).join('')}</ul>
-    ${best.length ? `<div class="muted small" style="font-weight:600;margin-top:10px">Las que menos te subieron</div><ul class="rank">${best.map(li).join('')}</ul>` : ''}
-    <p class="muted small" style="margin:10px 0 0">Verde: subió menos de 50 y quedó en 180 o menos a las 2 h. Roja: más de 180 a las 2 h o subió 80 o más. Depende también de la dosis y la hora: es para conversarlo con tu equipo, no para cambiar dosis.</p>
   </div>`;
 }
 
 /* ---------- Análisis ---------- */
 
+// Lo pesado se calcula una vez por cambio de datos (lecturas, comidas, preferencias o día), no en cada dibujo.
+const MEMO = new Map();
+function memo(key, fn) {
+  const p = db.alertPrefs;
+  const lastMeal = db.meals.length ? db.meals[db.meals.length - 1].t : '';
+  const sig = `${sigOf(db.cgm)}|${db.meals.length}|${lastMeal}|${db.doses.length}|${p.goalPct}|${p.goalOn}|${p.patternsOn}|${todayStr()}|${Math.floor(Date.now() / 600000)}`;
+  const hit = MEMO.get(key);
+  if (hit && hit.sig === sig) return hit.html;
+  const html = fn();
+  MEMO.set(key, { sig, html });
+  return html;
+}
+
 const KIND_ICON = { baja: 'lvl-low', alta: 'lvl-high', comida: 'lvl-high', mejor: 'lvl-ok' };
 function goalCard() {
-  const p = db.alertPrefs; const goal = p.goalPct || 70;
+  const goal = db.alertPrefs.goalPct || 70;
   const days = goalDays({ cgm: db.cgm, goal, days: 7, now: Date.now(), tz: TZ });
   const t = days[0];
   let streak = 0; for (const d of days) { if (d.met) streak++; else break; }
-  const pct = t.pct ?? 0;
   return `<div class="card">
-    <div class="row-between"><h3>Meta de hoy en rango</h3><span class="muted small">Meta ${goal}%</span></div>
-    ${t.enough ? `<div class="goal-num"><b class="${t.met ? 'lvl-ok' : ''}">${t.pct}%</b><span class="muted">en rango (70–180) desde las 00:00</span></div>
-      <div class="goal-bar"><i style="width:${Math.min(100, pct)}%" class="${t.met ? 'ok' : ''}"></i><span style="left:${goal}%"></span></div>
-      <p class="small" style="margin:8px 0 0">${t.met ? `Vas sobre tu meta${streak >= 2 ? `: ${streak} días seguidos` : ''}.` : `Te faltan ${goal - pct} puntos para tu meta.`}</p>`
+    <div class="row-between"><h3>Hoy en rango</h3><span class="muted small">Meta ${goal}%${streak >= 2 ? ` · racha ${streak} días` : ''}</span></div>
+    ${t.enough ? `<div class="goal-num"><b class="${t.met ? 'lvl-ok' : ''}">${t.pct}%</b></div>
+      <div class="goal-bar"><i style="width:${Math.min(100, t.pct ?? 0)}%" class="${t.met ? 'ok' : ''}"></i><span style="left:${goal}%"></span></div>`
       : '<p class="muted small" style="margin:8px 0 0">Todavía hay pocas lecturas de hoy.</p>'}
     <div class="goal-days">${days.slice().reverse().map((d) => `<div class="${d.met ? 'met' : d.met === false ? 'miss' : ''}"><i></i><span>${d.today ? 'Hoy' : new Date(`${d.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', timeZone: 'UTC' }).slice(0, 2)}</span><small>${d.enough && d.pct != null ? `${d.pct}%` : '—'}</small></div>`).join('')}</div>
-    ${p.goalOn ? '' : '<p class="muted small" style="margin:8px 0 0">El aviso de meta está apagado (Ajustes → Notificaciones).</p>'}
   </div>`;
 }
 function patternsCard() {
-  const list = detectPatterns({ cgm: db.cgm, meals: db.meals, doses: db.doses, now: Date.now(), tz: TZ });
+  const list = detectPatterns({ cgm: db.cgm, meals: db.meals, doses: db.doses, now: Date.now(), tz: TZ }).slice(0, 3);
   return `<div class="card">
-    <h3 style="margin-bottom:8px">Patrones</h3>
+    <h3 style="margin-bottom:6px">Patrones</h3>
     ${list.length ? `<ul class="pat">${list.map((x) => `<li><i class="${KIND_ICON[x.kind]}"></i><span>${esc(x.text)}</span></li>`).join('')}</ul>`
-      : '<p class="muted small" style="margin:0">No veo patrones repetidos en los últimos 7 días. Se necesitan varios días con el sensor.</p>'}
-    <p class="muted small" style="margin:10px 0 0">Calculados por la app con tus últimos 7 días (comidas: 14 días). ${db.alertPrefs.patternsOn ? `Te aviso de uno nuevo a las ${db.alertPrefs.dailyHour}:00.` : 'Los avisos están apagados.'}</p>
+      : '<p class="muted small" style="margin:0">Sin patrones repetidos en los últimos 7 días.</p>'}
   </div>`;
 }
-function trendsHtml(r) {
+function trendsHtml(r, { full = true } = {}) {
   const a = r.analysis || {};
-  const list = (arr) => (arr || []).map((x) => `<li>${esc(typeof x === 'string' ? x : x.texto)}${x.evidencia ? `<span class="muted small" style="display:block">${esc(x.evidencia)}</span>` : ''}</li>`).join('');
-  return `<p class="muted small" style="margin:0 0 6px">${new Date(r.generatedAt).toLocaleString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: false })}</p>
-    <h3 style="margin-bottom:4px">${esc(a.titulo || 'Tus tendencias')}</h3>
-    ${a.resumen ? `<p style="margin:0 0 10px">${esc(a.resumen)}</p>` : ''}
+  const list = (arr, n = 3) => (arr || []).slice(0, n).map((x) => `<li>${esc(typeof x === 'string' ? x : x.texto)}</li>`).join('');
+  return `<div class="row-between"><h3>${esc(a.titulo || 'Tus tendencias')}</h3><span class="muted small">${new Date(r.generatedAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</span></div>
+    ${a.resumen ? `<p style="margin:6px 0 8px">${esc(a.resumen)}</p>` : ''}
     ${a.seguridad?.length ? `<div class="warn-box"><ul class="tr">${list(a.seguridad)}</ul></div>` : ''}
     ${a.hallazgos?.length ? `<div class="muted small tr-h">Lo que veo</div><ul class="tr">${list(a.hallazgos)}</ul>` : ''}
     ${a.tips?.length ? `<div class="muted small tr-h">Tips</div><ul class="tr">${list(a.tips)}</ul>` : ''}
-    ${a.conversar_con_tu_medico?.length ? `<div class="muted small tr-h">Para conversar con tu médico</div><ul class="tr">${list(a.conversar_con_tu_medico)}</ul>` : ''}
-    ${a.sinIA ? `<p class="muted small">${a.error ? `Claude no respondió (${esc(a.error)}); ` : ''}estos son los números calculados por la app.</p>` : ''}`;
+    ${full && a.conversar_con_tu_medico?.length ? `<div class="muted small tr-h">Para tu médico</div><ul class="tr">${list(a.conversar_con_tu_medico)}</ul>` : ''}
+    ${a.sinIA ? '<p class="muted small">Claude no respondió: estos son los números de la app.</p>' : ''}`;
 }
 function trendsCard() {
   if (ui.trends == null && ui.server !== false && !ui.trendsLoaded) {
@@ -598,11 +629,9 @@ function trendsCard() {
   }
   const h = ui.trends || [];
   return `<div class="card">
-    <h3 style="margin-bottom:6px">Analiza mis tendencias</h3>
-    <p class="muted small" style="margin:0 0 12px">Claude mira tus últimos 7 a 14 días y te da un par de hallazgos y tips. Nunca propone dosis ni que comas menos. Cada análisis cuesta del orden de US$0,02.</p>
-    ${ui.trendsLoading ? '<div class="loader"><i></i>Claude está mirando tus datos…</div>' : '<button class="btn dark block" data-act="tendencias">Analizar ahora</button>'}
-    ${h.length ? `<div class="tr-last">${trendsHtml(h[0])}</div>` : ''}
-    ${h.length > 1 ? `<div class="muted small tr-h">Análisis anteriores</div><ul class="tr-prev">${h.slice(1).map((r, i) => `<li><button class="link" data-trend="${i + 1}">${esc(r.analysis?.titulo || 'Tendencias')} · ${new Date(r.generatedAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</button></li>`).join('')}</ul>` : ''}
+    ${h.length ? trendsHtml(h[0]) : '<h3 style="margin-bottom:4px">Analiza mis tendencias</h3><p class="muted small" style="margin:0 0 10px">Claude mira tus últimos días y te da hallazgos y tips. Nunca dosis ni comer menos.</p>'}
+    ${ui.trendsLoading ? '<div class="loader"><i></i>Claude está mirando tus datos…</div>' : `<button class="btn ${h.length ? '' : 'dark '}block" data-act="tendencias" style="margin-top:10px">${h.length ? 'Analizar de nuevo' : 'Analizar ahora'}</button>`}
+    ${h.length > 1 ? '<button class="link" data-act="tendencias-prev" style="margin-top:8px">Ver análisis anteriores</button>' : ''}
   </div>`;
 }
 async function runTrendsNow() {
@@ -614,15 +643,19 @@ async function runTrendsNow() {
   } catch (e) { toast(e.code === 401 ? 'PIN incorrecto.' : e.message); }
   finally { ui.trendsLoading = false; if (ui.tab === 'analisis') render(); }
 }
+function openTrendsHistory() {
+  const h = (ui.trends || []).slice(1);
+  openSheet(`<div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>Análisis anteriores</h2><span></span></div>
+    ${h.map((r) => `<div class="card">${trendsHtml(r)}</div>`).join('')}`, { full: true });
+}
 function screenAnalisis() {
   return `<main class="screen no-actions">
     ${head('Análisis')}
-    ${goalCard()}
-    ${patternsCard()}
+    ${memo('goal', goalCard)}
     ${trendsCard()}
-    ${responseRankCard()}
+    ${memo('patterns', patternsCard)}
+    ${memo('rank', responseRankCard)}
     ${weeklyCard()}
-    <p class="muted small" style="margin:10px 4px 0">GlucoIA no es un dispositivo médico. Los ajustes de tu indicación se conversan con tu equipo tratante.</p>
   </main>`;
 }
 
@@ -1383,10 +1416,6 @@ function bind(root) {
     if (next > todayStr()) return;
     ui.macroDay = next; render();
   }));
-  root.querySelectorAll('[data-trend]').forEach((b) => b.addEventListener('click', () => {
-    const r = (ui.trends || [])[Number(b.dataset.trend)]; if (!r) return;
-    openSheet(`<div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>Tendencias</h2><span></span></div><div class="card">${trendsHtml(r)}</div>`, { full: true });
-  }));
   root.querySelectorAll('[data-day]').forEach((g) => g.addEventListener('click', () => { ui.macroDay = g.dataset.day; render(); }));
   root.querySelectorAll('[data-fav]').forEach((b) => b.addEventListener('click', () => {
     const f = db.favorites.find((x) => x.id === b.dataset.fav); if (f) openMealFlow('fav', { ...f, isFav: false });
@@ -1462,6 +1491,7 @@ function action(a) {
     case 'reporte': return makeReport();
     case 'semana': return openWeekly();
     case 'tendencias': return runTrendsNow();
+    case 'tendencias-prev': return openTrendsHistory();
     case 'backup-now': return backupNow({ quiet: false }).then(() => render());
     case 'backup-restore': return restoreBackup().then((ok) => ok && render()).catch((e) => toast(e.message));
     case 'copy-url': return copyText(location.origin, 'Dirección copiada');
@@ -1978,7 +2008,20 @@ function renderLock(msg = '') {
 /* ================= Inicio ================= */
 
 let timer;
+// Sin zoom: iOS ignora user-scalable en algunos casos, así que también se bloquean el pellizco y el doble toque.
+function blockZoom() {
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  let lastTouch = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouch < 300 && !e.target.closest('input, textarea, select')) e.preventDefault();
+    lastTouch = now;
+  }, { passive: false });
+}
+
 function start() {
+  blockZoom();
   render();
   clearInterval(timer);
   timer = setInterval(() => { if (document.visibilityState === 'visible') refreshGlucose(); }, 60000);
