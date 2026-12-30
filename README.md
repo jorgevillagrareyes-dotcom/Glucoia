@@ -8,6 +8,7 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 - **Índice y carga glucémica**: IG por alimento (referencia: tablas internacionales 2021), IG de la comida ponderado por carbohidratos disponibles y carga glucémica (IG × carbos disponibles ÷ 100).
 - **Contabilidad de macros**: totales por día con navegación entre días, % de calorías por macronutriente, fibra, carga glucémica e IG promedio del día, gráfico de los últimos 7 días y promedios diarios.
 - **Calculadora de dosis** con tu ratio, sensibilidad y meta, descontando la insulina activa (modelo exponencial de Loop), con tope de rápida en 6 h, modo ejercicio y bloqueo con glucosa bajo 70.
+- **Subida por comida**: cada comida muestra tu glucosa antes, a las 2 h y a las 3 h, el pico y una curva pequeña, con un color (verde: subió menos de 50 y ≤ 180 a las 2 h; roja: > 180 a las 2 h o subió ≥ 80). En Comidas, «Cómo te sientan tus comidas» lista las que más y menos te subieron en 14 días. Se marca cuando otra comida o insulina se mezcla en la curva.
 - **Registro** de comidas, insulina rápida y basal, y glucosa manual. Tiempo en rango (7 días) y GMI (14 días) a medida que se acumulan datos.
 - **Tu noche**: a las 23:00 proyecta tu glucosa de las próximas 8 h (insulina activa, carbohidratos por absorber y tendencia) y suma factores de riesgo de baja nocturna. En la mañana compara con lo que pasó.
 - **Notificaciones push** en el iPhone: muy baja (<54, siempre), baja, baja prevista en 30 min, alta, sin lecturas y el resultado de Tu noche.

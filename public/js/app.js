@@ -9,6 +9,7 @@ import { buildReport } from './report.js';
 import { ICON, LOGO } from './icons.js';
 import { SOURCES_HTML } from './sources.js';
 import { learnPortions, mergePortions, portionsForPrompt } from './portions.js';
+import { mealResponse, rankMeals } from './patterns.js';
 
 /* ================= Estado y almacenamiento ================= */
 
@@ -501,6 +502,54 @@ function weekChart() {
   </div>`;
 }
 
+/* ---------- Subida por comida ---------- */
+
+const GRADE = { verde: 'Subió poco', amarilla: 'Subida moderada', roja: 'Subió mucho' };
+function mealRes(m) {
+  if (!(Number(m.carbs) >= 5)) return null;
+  return mealResponse(m, { cgm: db.cgm, meals: db.meals, doses: db.doses, now: Date.now() });
+}
+function sparkSvg(points, grade) {
+  if (!points || points.length < 3) return '';
+  const W = 120; const H = 34; const vs = points.map((p) => p.v);
+  const lo = Math.min(70, ...vs) - 5; const hi = Math.max(180, ...vs) + 5;
+  const x = (min) => ((min + 10) / 190) * W; const y = (v) => H - ((v - lo) / (hi - lo)) * H;
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">
+    <rect x="0" y="${y(180).toFixed(1)}" width="${W}" height="${(y(70) - y(180)).toFixed(1)}" class="spark-band"/>
+    <line x1="${x(120).toFixed(1)}" x2="${x(120).toFixed(1)}" y1="0" y2="${H}" class="spark-2h"/>
+    <path d="${d}" class="spark-line g-${grade || 'none'}"/></svg>`;
+}
+function responseHtml(r) {
+  if (!r) return '';
+  if (r.pending) {
+    return `<span class="resp"><span class="muted small">Midiendo tu respuesta · faltan ${r.minutesLeft >= 60 ? `${Math.floor(r.minutesLeft / 60)} h ${r.minutesLeft % 60} min` : `${r.minutesLeft} min`} para las 2 h${r.pre != null ? ` · antes ${r.pre}` : ''}</span></span>`;
+  }
+  const parts = [r.pre != null ? `Antes ${r.pre}` : null, r.at2 != null ? `2 h ${r.at2}` : null, r.at3 != null ? `3 h ${r.at3}` : null].filter(Boolean);
+  return `<span class="resp">
+    ${sparkSvg(r.points, r.grade)}
+    <span class="small">${r.grade ? `<span class="grade g-${r.grade}"><i></i>${GRADE[r.grade]}${r.rise != null ? ` · +${r.rise}` : ''}</span>` : ''}
+      <span class="muted" style="display:block">${parts.join(' · ')}${r.peak != null && r.peakMin != null ? ` · pico ${r.peak} a los ${r.peakMin} min` : ''}</span>
+      ${r.low ? `<span class="lvl-low" style="display:block">Bajó a ${r.min4} en las 4 h siguientes</span>` : ''}
+      ${r.stacked ? '<span class="muted" style="display:block">Hubo otra comida o insulina encima: la curva mezcla ambas.</span>' : ''}</span>
+  </span>`;
+}
+function responseRankCard() {
+  const since = Date.now() - 14 * 86400000;
+  const rows = db.meals.filter((m) => new Date(m.t).getTime() >= since).map((m) => ({ m, res: mealRes(m) }));
+  const { worst, best, count } = rankMeals(rows, 3);
+  if (count < 3) return '';
+  const li = (r) => `<li><span class="grade g-${r.res.grade}"><i></i></span><span class="grow">${esc(r.m.name)}<span class="muted small" style="display:block">${esc(dayLabel(dayOf(r.m.t)))} ${hhmm(r.m.t)} · ${fmt(r.m.carbs)} g carbos</span></span><b>+${r.res.rise}</b></li>`;
+  return `<div class="card">
+    <h3 style="margin-bottom:4px">Cómo te sientan tus comidas</h3>
+    <p class="muted small" style="margin:0 0 10px">Últimos 14 días · ${count} comidas con datos del sensor · subida en mg/dL desde antes de comer hasta el pico</p>
+    <div class="muted small" style="font-weight:600">Las que más te subieron</div>
+    <ul class="rank">${worst.map(li).join('')}</ul>
+    ${best.length ? `<div class="muted small" style="font-weight:600;margin-top:10px">Las que menos te subieron</div><ul class="rank">${best.map(li).join('')}</ul>` : ''}
+    <p class="muted small" style="margin:10px 0 0">Verde: subió menos de 50 y quedó en 180 o menos a las 2 h. Roja: más de 180 a las 2 h o subió 80 o más. Depende también de la dosis y la hora: es para conversarlo con tu equipo, no para cambiar dosis.</p>
+  </div>`;
+}
+
 function screenComidas() {
   ui.macroDay ||= todayStr();
   const day = ui.macroDay;
@@ -551,10 +600,12 @@ function screenComidas() {
           ${m.thumb ? `<img src="${m.thumb}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover">` : `<span class="ic">${ICON.utensils}</span>`}
           <span><span class="what">${esc(m.name)}</span>
             <span class="muted small" style="display:block;margin:2px 0 6px">C ${fmt(m.carbs)} · P ${fmt(m.prot)} · G ${fmt(m.fat)} g · ${fmt(m.kcal)} kcal</span>
-            <span style="display:flex;gap:6px;flex-wrap:wrap">${glyBadges(m.ig, m.cg ?? 0, true)}</span></span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">${glyBadges(m.ig, m.cg ?? 0, true)}</span>
+            ${responseHtml(mealRes(m))}</span>
           <span class="amt" style="display:flex;flex-direction:column;gap:4px"><button class="del" data-del="meal:${m.id}" aria-label="Borrar">${ICON.x}</button>${m.items?.length ? `<button class="del" data-repeat="${m.id}" aria-label="Repetir comida">${ICON.refresh}</button>` : ''}</span>
         </li>`).join('')}</ul>` : '<p class="muted center" style="margin:10px 0 0">Sin comidas registradas este día.</p>'}
     </div>
+    ${responseRankCard()}
     ${weekChart()}
     <p class="muted small" style="margin:4px 4px 0">Totales de tus registros, no metas nutricionales. IG bajo ≤ 55, medio 56–69, alto ≥ 70. Carga glucémica baja ≤ 10, media 11–19, alta ≥ 20.</p>
   </main>`;
