@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { storeAvailable, getJSON, setJSON } from '../lib/store.js';
 import { readSensor, storeHistory } from '../lib/glucose-source.js';
-import { decideAlerts, decideBolusAlerts, DEFAULT_PREFS } from '../lib/alerts.js';
+import { decideAlerts, decideBolusAlerts, nightStep, DEFAULT_PREFS } from '../lib/alerts.js';
 import { dueReminders } from '../lib/reminders.js';
 import { runWeekly } from '../lib/weekly.js';
 
@@ -98,16 +98,24 @@ export default async function handler(req, res) {
       const flags = state.flags && state.flags.date === today ? state.flags : {};
       const r = nightRisk({ bg: current, now, cgm, doses: state.doses || [], meals: state.meals || [], settings: state.settings || {}, flags, exerciseModeToday: Boolean(exToday), tz, model });
       const { points, rulesPoints, ...summary } = r;
-      if (r.level !== 'sin-datos' && !nights.some((n) => n.date === today)) {
-        nights.push(snapshot({ date: today, t0: now, bg: current.v, rulesPoints, level: r.level, prob: r.prob, personal: r.personal }));
-        await setJSON('nights', nights.slice(-180));
+      const step = nightStep({ level: r.level, minute: lp.minute });
+      if (step === 'wait') {
+        // Sin lectura reciente: se vuelve a intentar en la próxima pasada (antes la noche quedaba marcada y no llegaba nada).
+        report.night = 'esperando lectura';
+      } else {
+        if (step === 'send' && !nights.some((n) => n.date === today)) {
+          nights.push(snapshot({ date: today, t0: now, bg: current.v, rulesPoints, level: r.level, prob: r.prob, personal: r.personal }));
+          await setJSON('nights', nights.slice(-180));
+        }
+        await setJSON('night-last', { ...summary, date: today, computedAt: new Date(now).toISOString() });
+        await setJSON('night-sent', today);
+        const push = step === 'send'
+          ? { title: `Tu noche: ${r.label.toLowerCase()}`, body: `${r.advice}${r.predMin ? ` Mínimo pronosticado: ${r.predMin} mg/dL.` : ''}` }
+          : { title: 'Tu noche: sin lectura del sensor', body: 'No pude calcular tu noche porque no llega una lectura reciente de LibreLinkUp. Revisa la app LibreLinkUp y mantén activadas las alarmas de tu sensor.' };
+        const sentPush = await sendToAll({ ...push, tag: 'night' }, { urgency: r.level === 'alto' ? 'high' : 'normal', ttl: 3600 });
+        report.night = r.level;
+        report.nightPush = sentPush.sent;
       }
-      await setJSON('night-last', { ...summary, date: today, computedAt: new Date(now).toISOString() });
-      await setJSON('night-sent', today);
-      if (r.level !== 'sin-datos') {
-        await sendToAll({ title: `Tu noche: ${r.label.toLowerCase()}`, body: `${r.advice}${r.predMin ? ` Mínimo pronosticado: ${r.predMin} mg/dL.` : ''}`, tag: 'night' }, { urgency: r.level === 'alto' ? 'high' : 'normal', ttl: 3600 });
-      }
-      report.night = r.level;
     }
   }
 
@@ -123,5 +131,7 @@ export default async function handler(req, res) {
     }
   }
 
+  // Para el diagnóstico en Ajustes → Notificaciones.
+  await setJSON('cron-last', { at: new Date(now).toISOString(), glucoseAt: current?.t || null, sensorError: report.sensorError || null, night: report.night }).catch(() => {});
   res.status(200).json({ ok: true, glucose: current?.v ?? null, ...report });
 }

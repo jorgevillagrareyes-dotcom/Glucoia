@@ -10,7 +10,11 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const keys = await vapidKeys();
       const subs = await getJSON('subs', []);
-      return res.status(200).json({ publicKey: keys.publicKey, subscriptions: subs.length, cron: Boolean(process.env.CRON_SECRET) });
+      const [lastCron, night] = await Promise.all([getJSON('cron-last', null), getJSON('night-last', null)]);
+      return res.status(200).json({
+        publicKey: keys.publicKey, subscriptions: subs.length, cron: Boolean(process.env.CRON_SECRET), lastCron,
+        night: night ? { date: night.date, label: night.label, level: night.level, computedAt: night.computedAt } : null,
+      });
     }
     const { action, subscription, endpoint } = req.body || {};
     if (action === 'subscribe') {
