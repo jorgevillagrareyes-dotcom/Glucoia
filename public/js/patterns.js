@@ -151,3 +151,109 @@ export function rankMeals(rows, n = 3) {
   const byRise = [...ok].sort((a, b) => b.res.rise - a.res.rise);
   return { worst: byRise.slice(0, n), best: byRise.slice(-n).reverse().filter((r) => !byRise.slice(0, n).includes(r)), count: ok.length };
 }
+
+/* ---------- Meta diaria en rango y avisos de patrones (teléfono y servidor) ---------- */
+
+const PERIODS = [['madrugada', 0, 6], ['mañana', 6, 12], ['tarde', 12, 18], ['noche', 18, 24]];
+
+/** Minutos que representa cada lectura (hasta 20 min si hay un hueco). */
+function weighted(pts) {
+  return pts.map((p, i) => ({ ...p, w: i + 1 < pts.length ? Math.min(20, (ms(pts[i + 1].t) - ms(p.t)) / MIN) : 5 }));
+}
+function byLocalDay(cgm, tz) {
+  const days = new Map();
+  for (const p of [...cgm].sort((a, b) => ms(a.t) - ms(b.t))) {
+    const lp = localParts(ms(p.t), tz);
+    if (!days.has(lp.date)) days.set(lp.date, []);
+    days.get(lp.date).push({ ...p, hour: lp.hour });
+  }
+  return days;
+}
+function prevDays(date, n) {
+  const out = []; const d = new Date(`${date}T12:00:00Z`);
+  for (let i = 0; i < n; i++) { d.setUTCDate(d.getUTCDate() - 1); out.push(d.toISOString().slice(0, 10)); }
+  return out;
+}
+
+/** Tiempo en rango (70–180) de un día local. `minutes` = minutos con lecturas. */
+export function dayInRange(cgm, date, tz = 'America/Santiago') {
+  const pts = weighted(byLocalDay(cgm, tz).get(date) || []);
+  const total = pts.reduce((a, p) => a + p.w, 0);
+  if (!total) return { date, pct: null, minutes: 0 };
+  const inR = pts.filter((p) => p.v >= 70 && p.v <= 180).reduce((a, p) => a + p.w, 0);
+  return { date, pct: Math.round((inR / total) * 100), minutes: Math.round(total) };
+}
+
+/** Hoy y los días anteriores con su % en rango y si llegaste a la meta (días con ≥ 12 h de lecturas). */
+export function goalDays({ cgm = [], goal = 70, days = 7, now = Date.now(), tz = 'America/Santiago' }) {
+  const today = localParts(now, tz).date;
+  return [today, ...prevDays(today, days - 1)].map((date) => {
+    const r = dayInRange(cgm, date, tz);
+    const enough = date === today ? r.minutes >= 60 : r.minutes >= 12 * 60;
+    return { ...r, today: date === today, enough, met: enough && r.pct != null ? r.pct >= goal : null };
+  });
+}
+
+/**
+ * Patrones que se repiten (solo aritmética, sin IA):
+ * - alta en un horario: ≥ 3 de los últimos 7 días con ≥ 30 min sobre 180 en ese horario;
+ * - baja en un horario: ≥ 2 de los últimos 7 días con ≥ 15 min bajo 70;
+ * - comida: ≥ 3 comidas del mismo horario en 14 días que te subieron mucho (sin otra comida o insulina encima);
+ * - mejor día de los últimos 7.
+ */
+export function detectPatterns({ cgm = [], meals = [], doses = [], now = Date.now(), tz = 'America/Santiago' }) {
+  const today = localParts(now, tz).date;
+  const days = prevDays(today, 7);
+  const grouped = byLocalDay(cgm, tz);
+  const out = [];
+  for (const [name, from, to] of PERIODS) {
+    let hi = 0; let lo = 0; let seen = 0;
+    for (const d of days) {
+      const pts = weighted((grouped.get(d) || []).filter((p) => p.hour >= from && p.hour < to));
+      const cover = pts.reduce((a, p) => a + p.w, 0);
+      if (cover < (to - from) * 30) continue; // al menos la mitad del horario con lecturas
+      seen++;
+      if (pts.filter((p) => p.v > 180).reduce((a, p) => a + p.w, 0) >= 30) hi++;
+      if (pts.filter((p) => p.v < 70).reduce((a, p) => a + p.w, 0) >= 15) lo++;
+    }
+    if (lo >= 2) out.push({ key: `baja-${name}`, kind: 'baja', text: `Bajaste de 70 en la ${name} en ${lo} de los últimos ${seen} días.`, count: lo, of: seen });
+    if (hi >= 3) out.push({ key: `alta-${name}`, kind: 'alta', text: `Estuviste sobre 180 más de 30 min en la ${name} en ${hi} de los últimos ${seen} días.`, count: hi, of: seen });
+  }
+  const since = now - 14 * 24 * H;
+  const bySlot = {};
+  for (const m of meals) {
+    if (ms(m.t) < since || !((m.carbs || 0) >= 10)) continue;
+    const r = mealResponse(m, { cgm, meals, doses, now });
+    if (!r || r.pending || r.stacked || r.grade !== 'roja') continue;
+    const slot = slotOf(localParts(ms(m.t), tz).hour);
+    (bySlot[slot] ||= []).push(r.rise);
+  }
+  for (const [slot, rises] of Object.entries(bySlot)) {
+    if (rises.length >= 3) out.push({ key: `comida-${slot}`, kind: 'comida', text: `Tu ${slot} te subió mucho ${rises.length} veces en 14 días (en promedio +${Math.round(avg(rises))} mg/dL).`, count: rises.length });
+  }
+  const best = days.map((d) => ({ ...dayInRange(cgm, d, tz) })).filter((r) => r.minutes >= 18 * 60 && r.pct != null).sort((a, b) => b.pct - a.pct)[0];
+  if (best) {
+    const label = new Date(`${best.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'long', timeZone: 'UTC' });
+    out.push({ key: `mejor-${best.date}`, kind: 'mejor', text: `Tu mejor día de la semana fue el ${label}: ${best.pct}% en rango.`, date: best.date, pct: best.pct });
+  }
+  const order = { baja: 0, alta: 1, comida: 2, mejor: 3 };
+  return out.sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+/** Qué avisar a la hora del resumen del día: meta lograda y patrones nuevos (cada patrón como máximo 1 vez por semana). */
+export function dailyNotice({ cgm = [], meals = [], doses = [], now = Date.now(), tz = 'America/Santiago', prefs = {}, sent = {} }) {
+  const lines = []; const keys = [];
+  if (prefs.goalOn) {
+    const t = goalDays({ cgm, goal: prefs.goalPct || 70, days: 7, now, tz });
+    const today = t[0];
+    if (today.enough && today.met) {
+      let streak = 0; for (const d of t) { if (d.met) streak++; else break; }
+      lines.push(`Lograste tu meta: ${today.pct}% en rango hoy (meta ${prefs.goalPct || 70}%)${streak >= 2 ? `, ${streak} días seguidos` : ''}.`);
+    }
+  }
+  if (prefs.patternsOn) {
+    const fresh = detectPatterns({ cgm, meals, doses, now, tz }).filter((p) => p.kind !== 'mejor' && !(sent[p.key] && now - sent[p.key] < 7 * 24 * H));
+    for (const p of fresh.slice(0, 2)) { lines.push(p.text); keys.push(p.key); }
+  }
+  return { lines, keys };
+}

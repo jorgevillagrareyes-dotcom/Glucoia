@@ -15,6 +15,7 @@ const handlers = {
   '/api/food': (await import('../api/food.js')).default,
   '/api/backup': (await import('../api/backup.js')).default,
   '/api/weekly': (await import('../api/weekly.js')).default,
+  '/api/trends': (await import('../api/trends.js')).default,
   '/api/log': (await import('../api/log.js')).default,
   '/api/widget': (await import('../api/widget.js')).default,
 };

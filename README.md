@@ -17,6 +17,8 @@ App personal (web instalable en el iPhone) inspirada en SmartGluco:
 - **Aviso de bolo**: notificación si registras una comida (≥ 15 g) y a los 20 min no hay insulina rápida anotada, o si la glucosa sube ≥ 50 mg/dL en una hora sobre 180 sin comida ni dosis registradas.
 - **Recordatorios**: insulina basal (avisa a la hora y otra vez 1 h después si no está registrada), cambio de sensor (día antes a las 20:00 y 2 h antes) y recordatorios propios por día de la semana.
 - **Informe PDF** para tus controles: tiempo en rangos con metas del consenso, GMI, variabilidad, uso del sensor, perfil AGP, hipoglucemias, insulina, alimentación, indicación y detalle por día. Se arma en el teléfono y se comparte desde el menú de iOS.
+- **Análisis** (pestaña): meta diaria de tiempo en rango con los últimos 7 días, patrones que se repiten (altas o bajas en un horario, comidas que te suben mucho, tu mejor día), «Cómo te sientan tus comidas», el resumen semanal y **Analiza mis tendencias**: Claude mira tus últimos 7 a 14 días y te da hallazgos y tips (nunca dosis ni comer menos; ≈ US$0,02 por análisis). Guarda tus últimos 12 análisis.
+- **Meta y patrones por notificación**: a la hora elegida (21:00 por defecto) te avisa si lograste tu meta del día y de patrones nuevos (cada uno como máximo una vez por semana).
 - **Resumen semanal** (domingo 20:00): la app calcula tiempo en rango, bajas, respuesta a cada horario de comida (subida, glucosa a las 3 h, g/U efectivos) y correcciones; Claude lo explica y marca qué conversar con tu médico. Nunca propone ratios ni dosis nuevas. ≈ US$0,02 por semana.
 - **Respaldo en la nube**: tus comidas, dosis, indicación, frecuentes y noches se respaldan solos en Upstash; en un teléfono nuevo la app ofrece restaurarlos al ingresar el PIN.
 - **Widget** de Scriptable para la pantalla de inicio y la bloqueada (`public/widget/glucoia-widget.js`, se copia desde Ajustes).
@@ -103,6 +105,8 @@ api/cron.js           Cada 5 min: sensor → historial → alertas, aviso de bol
 api/food.js           Código de barras → Open Food Facts + IG estimado por Claude
 api/backup.js         Respaldo en la nube
 api/weekly.js         Resumen semanal (GET último, POST generar)
+api/trends.js         Analiza mis tendencias (GET historial, POST analizar)
+lib/trends.js         Datos, prompt seguro y resultado de tendencias
 api/log.js            Registro rápido desde Siri / Atajos
 api/widget.js         Datos compactos para widget y Siri
 lib/weekly.js         Datos de la semana y prompt seguro para Claude

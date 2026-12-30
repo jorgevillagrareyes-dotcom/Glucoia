@@ -9,7 +9,7 @@ import { buildReport } from './report.js';
 import { ICON, LOGO } from './icons.js';
 import { SOURCES_HTML } from './sources.js';
 import { learnPortions, mergePortions, portionsForPrompt } from './portions.js';
-import { mealResponse, rankMeals } from './patterns.js';
+import { mealResponse, rankMeals, goalDays, detectPatterns } from './patterns.js';
 
 /* ================= Estado y almacenamiento ================= */
 
@@ -30,7 +30,7 @@ const blank = () => ({
   portions: [], // tus porciones: correcciones a Claude { key, nombre, porcion, gramos, carbohidratos_g, t }
   reminders: { basal: { on: false, time: '22:00' }, sensor: { on: false, start: null, days: 14 }, custom: [] },
   reportName: '',
-  alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23, bolusOn: true, weeklyOn: true, weeklyHour: 20 },
+  alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23, bolusOn: true, weeklyOn: true, weeklyHour: 20, goalOn: true, goalPct: 70, patternsOn: true, dailyHour: 21 },
 });
 
 let db = load();
@@ -254,6 +254,7 @@ function todayTotals() {
 const TABS = [
   ['diario', 'Diario', ICON.book],
   ['comidas', 'Comidas', ICON.utensils],
+  ['analisis', 'Análisis', ICON.chart],
   ['insulina', 'Insulina', ICON.pen],
   ['ratios', 'Ratios', ICON.divide],
   ['ajustes', 'Ajustes', ICON.gear],
@@ -261,7 +262,7 @@ const TABS = [
 
 function render() {
   const root = $('#root');
-  const screens = { diario: screenDiario, comidas: screenComidas, insulina: screenInsulina, ratios: screenRatios, ajustes: screenAjustes };
+  const screens = { diario: screenDiario, comidas: screenComidas, analisis: screenAnalisis, insulina: screenInsulina, ratios: screenRatios, ajustes: screenAjustes };
   root.innerHTML = screens[ui.tab]() + `
     <nav class="tabbar">${TABS.map(([k, l, i]) => `
       <button data-tab="${k}" class="${ui.tab === k ? 'on' : ''}"><span class="pillicon">${i}</span>${l}</button>`).join('')}
@@ -550,6 +551,81 @@ function responseRankCard() {
   </div>`;
 }
 
+/* ---------- Análisis ---------- */
+
+const KIND_ICON = { baja: 'lvl-low', alta: 'lvl-high', comida: 'lvl-high', mejor: 'lvl-ok' };
+function goalCard() {
+  const p = db.alertPrefs; const goal = p.goalPct || 70;
+  const days = goalDays({ cgm: db.cgm, goal, days: 7, now: Date.now(), tz: TZ });
+  const t = days[0];
+  let streak = 0; for (const d of days) { if (d.met) streak++; else break; }
+  const pct = t.pct ?? 0;
+  return `<div class="card">
+    <div class="row-between"><h3>Meta de hoy en rango</h3><span class="muted small">Meta ${goal}%</span></div>
+    ${t.enough ? `<div class="goal-num"><b class="${t.met ? 'lvl-ok' : ''}">${t.pct}%</b><span class="muted">en rango (70–180) desde las 00:00</span></div>
+      <div class="goal-bar"><i style="width:${Math.min(100, pct)}%" class="${t.met ? 'ok' : ''}"></i><span style="left:${goal}%"></span></div>
+      <p class="small" style="margin:8px 0 0">${t.met ? `Vas sobre tu meta${streak >= 2 ? `: ${streak} días seguidos` : ''}.` : `Te faltan ${goal - pct} puntos para tu meta.`}</p>`
+      : '<p class="muted small" style="margin:8px 0 0">Todavía hay pocas lecturas de hoy.</p>'}
+    <div class="goal-days">${days.slice().reverse().map((d) => `<div class="${d.met ? 'met' : d.met === false ? 'miss' : ''}"><i></i><span>${d.today ? 'Hoy' : new Date(`${d.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'short', timeZone: 'UTC' }).slice(0, 2)}</span><small>${d.enough && d.pct != null ? `${d.pct}%` : '—'}</small></div>`).join('')}</div>
+    ${p.goalOn ? '' : '<p class="muted small" style="margin:8px 0 0">El aviso de meta está apagado (Ajustes → Notificaciones).</p>'}
+  </div>`;
+}
+function patternsCard() {
+  const list = detectPatterns({ cgm: db.cgm, meals: db.meals, doses: db.doses, now: Date.now(), tz: TZ });
+  return `<div class="card">
+    <h3 style="margin-bottom:8px">Patrones</h3>
+    ${list.length ? `<ul class="pat">${list.map((x) => `<li><i class="${KIND_ICON[x.kind]}"></i><span>${esc(x.text)}</span></li>`).join('')}</ul>`
+      : '<p class="muted small" style="margin:0">No veo patrones repetidos en los últimos 7 días. Se necesitan varios días con el sensor.</p>'}
+    <p class="muted small" style="margin:10px 0 0">Calculados por la app con tus últimos 7 días (comidas: 14 días). ${db.alertPrefs.patternsOn ? `Te aviso de uno nuevo a las ${db.alertPrefs.dailyHour}:00.` : 'Los avisos están apagados.'}</p>
+  </div>`;
+}
+function trendsHtml(r) {
+  const a = r.analysis || {};
+  const list = (arr) => (arr || []).map((x) => `<li>${esc(typeof x === 'string' ? x : x.texto)}${x.evidencia ? `<span class="muted small" style="display:block">${esc(x.evidencia)}</span>` : ''}</li>`).join('');
+  return `<p class="muted small" style="margin:0 0 6px">${new Date(r.generatedAt).toLocaleString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: false })}</p>
+    <h3 style="margin-bottom:4px">${esc(a.titulo || 'Tus tendencias')}</h3>
+    ${a.resumen ? `<p style="margin:0 0 10px">${esc(a.resumen)}</p>` : ''}
+    ${a.seguridad?.length ? `<div class="warn-box"><ul class="tr">${list(a.seguridad)}</ul></div>` : ''}
+    ${a.hallazgos?.length ? `<div class="muted small tr-h">Lo que veo</div><ul class="tr">${list(a.hallazgos)}</ul>` : ''}
+    ${a.tips?.length ? `<div class="muted small tr-h">Tips</div><ul class="tr">${list(a.tips)}</ul>` : ''}
+    ${a.conversar_con_tu_medico?.length ? `<div class="muted small tr-h">Para conversar con tu médico</div><ul class="tr">${list(a.conversar_con_tu_medico)}</ul>` : ''}
+    ${a.sinIA ? `<p class="muted small">${a.error ? `Claude no respondió (${esc(a.error)}); ` : ''}estos son los números calculados por la app.</p>` : ''}`;
+}
+function trendsCard() {
+  if (ui.trends == null && ui.server !== false && !ui.trendsLoaded) {
+    ui.trendsLoaded = true;
+    api('/api/trends').then((r) => { ui.trends = r.history || []; if (ui.tab === 'analisis') render(); }).catch(() => { ui.trends = []; });
+  }
+  const h = ui.trends || [];
+  return `<div class="card">
+    <h3 style="margin-bottom:6px">Analiza mis tendencias</h3>
+    <p class="muted small" style="margin:0 0 12px">Claude mira tus últimos 7 a 14 días y te da un par de hallazgos y tips. Nunca propone dosis ni que comas menos. Cada análisis cuesta del orden de US$0,02.</p>
+    ${ui.trendsLoading ? '<div class="loader"><i></i>Claude está mirando tus datos…</div>' : '<button class="btn dark block" data-act="tendencias">Analizar ahora</button>'}
+    ${h.length ? `<div class="tr-last">${trendsHtml(h[0])}</div>` : ''}
+    ${h.length > 1 ? `<div class="muted small tr-h">Análisis anteriores</div><ul class="tr-prev">${h.slice(1).map((r, i) => `<li><button class="link" data-trend="${i + 1}">${esc(r.analysis?.titulo || 'Tendencias')} · ${new Date(r.generatedAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</button></li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+async function runTrendsNow() {
+  ui.trendsLoading = true; render();
+  try {
+    await backupNow();
+    const r = await api('/api/trends', { method: 'POST' });
+    ui.trends = [r, ...(ui.trends || [])].slice(0, 12);
+  } catch (e) { toast(e.code === 401 ? 'PIN incorrecto.' : e.message); }
+  finally { ui.trendsLoading = false; if (ui.tab === 'analisis') render(); }
+}
+function screenAnalisis() {
+  return `<main class="screen no-actions">
+    ${head('Análisis')}
+    ${goalCard()}
+    ${patternsCard()}
+    ${trendsCard()}
+    ${responseRankCard()}
+    ${weeklyCard()}
+    <p class="muted small" style="margin:10px 4px 0">GlucoIA no es un dispositivo médico. Los ajustes de tu indicación se conversan con tu equipo tratante.</p>
+  </main>`;
+}
+
 function screenComidas() {
   ui.macroDay ||= todayStr();
   const day = ui.macroDay;
@@ -605,7 +681,6 @@ function screenComidas() {
           <span class="amt" style="display:flex;flex-direction:column;gap:4px"><button class="del" data-del="meal:${m.id}" aria-label="Borrar">${ICON.x}</button>${m.items?.length ? `<button class="del" data-repeat="${m.id}" aria-label="Repetir comida">${ICON.refresh}</button>` : ''}</span>
         </li>`).join('')}</ul>` : '<p class="muted center" style="margin:10px 0 0">Sin comidas registradas este día.</p>'}
     </div>
-    ${responseRankCard()}
     ${weekChart()}
     <p class="muted small" style="margin:4px 4px 0">Totales de tus registros, no metas nutricionales. IG bajo ≤ 55, medio 56–69, alto ≥ 70. Carga glucémica baja ≤ 10, media 11–19, alta ≥ 20.</p>
   </main>`;
@@ -1180,6 +1255,9 @@ function notifCard() {
       ${tog('lossOn', 'Sin lecturas por más de 30 min')}
       ${tog('bolusOn', 'Aviso de bolo: comida sin dosis o subida sin comida ni dosis')}
       ${tog('weeklyOn', 'Resumen semanal los domingos a las 20:00')}
+      ${tog('goalOn', 'Meta diaria: avisar si llego a', `<select data-prefnum="goalPct" class="input" style="width:84px;padding:6px 8px">${[50, 60, 70, 75, 80, 85, 90].map((v) => `<option value="${v}" ${p.goalPct === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
+      ${tog('patternsOn', 'Avisos de patrones (altas o bajas que se repiten)')}
+      <label class="check" style="margin:0 0 12px"><span style="flex:1;padding-left:28px" class="muted">Meta y patrones a las</span><select data-prefnum="dailyHour" class="input" style="width:96px;padding:6px 8px">${[19, 20, 21, 22, 23].map((h) => `<option value="${h}" ${p.dailyHour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select></label>
       ${tog('nightOn', 'Tu noche a las', `<select data-prefnum="nightHour" class="input" style="width:96px;padding:6px 8px">${[21, 22, 23].map((h) => `<option value="${h}" ${p.nightHour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select>`)}
     </div>
     <button class="btn block danger" id="notif-off" hidden>Desactivar en este teléfono</button>
@@ -1305,6 +1383,10 @@ function bind(root) {
     if (next > todayStr()) return;
     ui.macroDay = next; render();
   }));
+  root.querySelectorAll('[data-trend]').forEach((b) => b.addEventListener('click', () => {
+    const r = (ui.trends || [])[Number(b.dataset.trend)]; if (!r) return;
+    openSheet(`<div class="page-head"><button class="back-btn" data-close aria-label="Volver">${ICON.back}</button><h2>Tendencias</h2><span></span></div><div class="card">${trendsHtml(r)}</div>`, { full: true });
+  }));
   root.querySelectorAll('[data-day]').forEach((g) => g.addEventListener('click', () => { ui.macroDay = g.dataset.day; render(); }));
   root.querySelectorAll('[data-fav]').forEach((b) => b.addEventListener('click', () => {
     const f = db.favorites.find((x) => x.id === b.dataset.fav); if (f) openMealFlow('fav', { ...f, isFav: false });
@@ -1355,7 +1437,7 @@ function bind(root) {
     root.querySelectorAll('[data-pref]').forEach((c) => c.addEventListener('change', () => { db.alertPrefs[c.dataset.pref] = c.checked; save(); }));
     root.querySelectorAll('[data-prefnum]').forEach((c) => c.addEventListener('change', () => {
       const v = Number(c.value); const k = c.dataset.prefnum;
-      const lim = { low: [60, 90], high: [160, 400], nightHour: [21, 23] }[k];
+      const lim = { low: [60, 90], high: [160, 400], nightHour: [21, 23], goalPct: [50, 95], dailyHour: [19, 23] }[k];
       if (!(v >= lim[0] && v <= lim[1])) { c.value = db.alertPrefs[k]; return toast(`Usa un valor entre ${lim[0]} y ${lim[1]}.`); }
       db.alertPrefs[k] = v; save();
     }));
@@ -1379,6 +1461,7 @@ function action(a) {
     case 'fav-edit': ui.favEdit = !ui.favEdit; return render();
     case 'reporte': return makeReport();
     case 'semana': return openWeekly();
+    case 'tendencias': return runTrendsNow();
     case 'backup-now': return backupNow({ quiet: false }).then(() => render());
     case 'backup-restore': return restoreBackup().then((ok) => ok && render()).catch((e) => toast(e.message));
     case 'copy-url': return copyText(location.origin, 'Dirección copiada');
