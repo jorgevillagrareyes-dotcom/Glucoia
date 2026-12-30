@@ -108,3 +108,46 @@ export function loggingCompleteness({ meals = [], doses = [], days = 7, now = Da
     dias_con_basal: d(doses, (x) => x.kind === 'basal'),
   };
 }
+
+/**
+ * Subida por comida: cómo respondió tu glucosa a una comida.
+ * Antes (±20 min), a las 2 h y 3 h (±20 min), pico en 3 h y cuándo, mínimo en 4 h y la curva 0–3 h.
+ * Nota: verde = subida < 50 y ≤ 180 a las 2 h; roja = > 180 a las 2 h o subida ≥ 80; amarilla = el resto.
+ * Es una referencia personal (meta posprandial < 180 de la ADA), no una indicación.
+ */
+export function mealResponse(meal, { cgm = [], meals = [], doses = [], now = Date.now() } = {}) {
+  const t = ms(meal.t);
+  const elapsed = (now - t) / MIN;
+  const pre = nearest(cgm, t - 5 * MIN, 20);
+  const win = cgm.filter((p) => ms(p.t) >= t - 10 * MIN && ms(p.t) <= t + 3 * H).sort((a, b) => ms(a.t) - ms(b.t));
+  const after = win.filter((p) => ms(p.t) > t);
+  if (pre == null && after.length < 3) return null;
+  const at2 = elapsed >= 120 ? nearest(cgm, t + 2 * H, 20) : null;
+  const at3 = elapsed >= 180 ? nearest(cgm, t + 3 * H, 20) : null;
+  const pk = after.reduce((a, p) => (!a || p.v > a.v ? p : a), null);
+  const lows = between(cgm, t, t + 4 * H);
+  const min4 = lows.length ? Math.min(...lows) : null;
+  const rise = pre != null && pk ? Math.max(0, pk.v - pre) : null;
+  const rapid = doses.filter((d) => !d.kind || d.kind === 'rapid');
+  const stacked = meals.some((o) => o.id !== meal.id && ms(o.t) > t + 15 * MIN && ms(o.t) < t + 3 * H && (o.carbs || 0) >= 10)
+    || rapid.some((d) => ms(d.t) > t + 30 * MIN && ms(d.t) < t + 3 * H);
+  const pending = elapsed < 120;
+  let grade = null;
+  if (!pending && rise != null) {
+    if ((at2 != null && at2 > 180) || rise >= 80) grade = 'roja';
+    else if (rise >= 50) grade = 'amarilla';
+    else grade = 'verde';
+  }
+  return {
+    pre, at2, at3, peak: pk ? pk.v : null, peakMin: pk ? Math.round((ms(pk.t) - t) / MIN) : null, rise,
+    min4, low: min4 != null && min4 < 70, stacked, pending, minutesLeft: pending ? Math.ceil(120 - elapsed) : 0, grade,
+    points: win.map((p) => ({ min: Math.round((ms(p.t) - t) / MIN), v: p.v })),
+  };
+}
+
+/** Las comidas que más y menos te subieron (completas, sin otra comida o corrección encima). */
+export function rankMeals(rows, n = 3) {
+  const ok = rows.filter((r) => r.res && !r.res.pending && !r.res.stacked && r.res.rise != null);
+  const byRise = [...ok].sort((a, b) => b.res.rise - a.res.rise);
+  return { worst: byRise.slice(0, n), best: byRise.slice(-n).reverse().filter((r) => !byRise.slice(0, n).includes(r)), count: ok.length };
+}
