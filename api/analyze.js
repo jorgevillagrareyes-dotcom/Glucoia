@@ -8,7 +8,7 @@ export default async function handler(req, res) {
   if (!checkPin(req, res)) return;
   res.setHeader('cache-control', 'no-store');
 
-  const { image, mediaType, description } = req.body || {};
+  const { image, mediaType, description, answers, previous, portions } = req.body || {};
   if (!image && !description) {
     return res.status(400).json({ error: 'Envía una foto o una descripción.' });
   }
@@ -29,6 +29,7 @@ export default async function handler(req, res) {
       image,
       mediaType,
       description: typeof description === 'string' ? description.slice(0, 1000) : '',
+      context: { answers, previous, portions },
     });
     res.status(200).json(result);
   } catch (e) {

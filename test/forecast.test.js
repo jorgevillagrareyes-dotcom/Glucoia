@@ -162,3 +162,12 @@ test('recordatorio de sensor y personalizados', () => {
   const wd = new Date('2026-12-16T12:00:00Z').getUTCDay();
   assert.equal(dueReminders({ now: NOW, reminders: { custom: [{ id: 'a', text: 'x', time: '23:00', days: [(wd + 1) % 7] }] } }).length, 0);
 });
+
+import { nightStep } from '../lib/alerts.js';
+test('Tu noche sin lectura reintenta en la hora y a los :50 avisa que no se pudo calcular', () => {
+  assert.equal(nightStep({ level: 'sin-datos', minute: 0 }), 'wait');
+  assert.equal(nightStep({ level: 'sin-datos', minute: 45 }), 'wait');
+  assert.equal(nightStep({ level: 'sin-datos', minute: 50 }), 'no-data');
+  assert.equal(nightStep({ level: 'bajo', minute: 0 }), 'send');
+  assert.equal(nightStep({ level: 'alto', minute: 55 }), 'send');
+});

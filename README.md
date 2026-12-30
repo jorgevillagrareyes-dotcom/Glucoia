@@ -3,7 +3,8 @@
 App personal (web instalable en el iPhone) inspirada en SmartGluco:
 
 - **Glucosa en vivo** de tu FreeStyle Libre vía LibreLinkUp, con flecha de tendencia y gráfico de 12 h.
-- **Carbohidratos y macros con Claude**: foto del plato o descripción → alimentos, gramos, carbos, proteínas, grasas, fibra, kcal, rango y nivel de confianza. Puedes corregir gramos o macros de cada alimento. Siempre revisas y aceptas los carbos antes de usarlos.
+- **Carbohidratos y macros con Claude**: foto del plato o descripción → alimentos, gramos, carbos, proteínas, grasas, fibra, kcal, rango y nivel de confianza. Puedes corregir gramos o macros de cada alimento. Siempre revisas y aceptas los carbos antes de usarlos. Si Claude pregunta algo para afinar (¿el jugo era light?), lo respondes ahí mismo y recalcula conservando tus correcciones.
+- **Tus porciones**: cuando corriges los gramos o los carbos de un alimento, GlucoIA lo recuerda y Claude usa esa porción en las próximas fotos y descripciones (Ajustes → Tus porciones, donde también puedes olvidarlas).
 - **Índice y carga glucémica**: IG por alimento (referencia: tablas internacionales 2021), IG de la comida ponderado por carbohidratos disponibles y carga glucémica (IG × carbos disponibles ÷ 100).
 - **Contabilidad de macros**: totales por día con navegación entre días, % de calorías por macronutriente, fibra, carga glucémica e IG promedio del día, gráfico de los últimos 7 días y promedios diarios.
 - **Calculadora de dosis** con tu ratio, sensibilidad y meta, descontando la insulina activa (modelo exponencial de Loop), con tope de rápida en 6 h, modo ejercicio y bloqueo con glucosa bajo 70.
@@ -64,6 +65,8 @@ Las alertas necesitan dos piezas gratis: una base de datos pequeña y un servici
    - Cada 5 minutos.
 4. **En el iPhone** (iOS 16.4 o superior, con la app agregada a la pantalla de inicio): Ajustes → *Activar notificaciones* → permitir → *Enviar una prueba*.
 
+En Ajustes → Notificaciones verás el estado del servidor: cuándo corrió el cron por última vez, si pudo leer el sensor, cuántos teléfonos reciben avisos y cuándo se calculó la última Tu noche. Si el teléfono tiene notificaciones pero el servidor perdió la suscripción, la app la vuelve a registrar sola.
+
 Las claves de notificación (VAPID) se generan solas la primera vez y quedan guardadas en Redis. Si prefieres fijarlas, define `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` y `VAPID_SUBJECT` (`mailto:tu@correo`).
 
 Con Redis conectado, el servidor además guarda 14 días de lecturas del sensor, así que el tiempo en rango, el GMI y "Tus últimas noches" se completan aunque no abras la app.
@@ -75,6 +78,7 @@ Con Redis conectado, el servidor además guarda 14 días de lecturas del sensor,
 `public/js/forecast.js` (el mismo código corre en el teléfono y en el servidor):
 
 - **Pronóstico** al estilo Loop: glucosa actual + inercia de los últimos 20 min (se apaga en 30 min) − sensibilidad × insulina rápida por actuar + (sensibilidad ÷ ratio) × carbohidratos por absorber. Una comida con bolo se absorbe con la curva de la insulina (un bolo exacto queda neutro); sin bolo, absorción lineal de 2, 3 o 4 h según lo que estimó Claude.
+- **Sin lectura del sensor** a la hora de Tu noche: el cron reintenta cada 5 minutos durante esa hora y, si a los :50 sigue sin lectura, avisa que no se pudo calcular (antes no llegaba nada).
 - **Riesgo**: alto si el mínimo pronosticado baja de 70, moderado si baja de 90, y sube un nivel por cada factor: ejercicio ese día, alcohol, baja en las últimas 24 h, acostarse bajo 120, insulina rápida tardía con ≥1 U activa, o bajas en ≥2 de las últimas noches.
 - **Modelo personal** (`public/js/learn.js`): cada noche guarda el pronóstico de reglas hora por hora (1–8 h); en la mañana lo compara con el sensor. Corrección por hora = promedio de tus errores encogido hacia 0 (4 noches virtuales); dispersión por hora con un prior de 15 + 7·h mg/dL; probabilidad de baja = P(glucosa < 70) en la hora más baja, suponiendo error normal. Se activa con ≥ 7 noches **solo si** en validación leave-one-out tiene menor error absoluto medio que las reglas. Aprende solo de tus datos y nunca toca el cálculo de dosis.
 - No es un modelo validado clínicamente (SmartGluco usa un modelo entrenado con REPLACE-BG).
@@ -107,6 +111,7 @@ lib/store.js, lib/push.js   Upstash Redis (REST) y envío Web Push
 public/js/forecast.js Pronóstico de glucosa y riesgo nocturno
 public/js/learn.js    Modelo personal de Tu noche (aprende de tus noches)
 public/js/nutri.js    IG, carga glucémica y totales de macros
+public/js/portions.js Tus porciones: aprende tus correcciones a Claude
 public/js/report.js   Métricas del informe (TIR, GMI, CV, AGP, hipoglucemias)
 public/js/pdf.js      Informe PDF con jsPDF
 lib/reminders.js      Recordatorios de basal, sensor y propios

@@ -8,6 +8,7 @@ import { mealTotals, itemGlycemic, igCategory, cgCategory, scaleItem, dayTotals,
 import { buildReport } from './report.js';
 import { ICON, LOGO } from './icons.js';
 import { SOURCES_HTML } from './sources.js';
+import { learnPortions, mergePortions, portionsForPrompt } from './portions.js';
 
 /* ================= Estado y almacenamiento ================= */
 
@@ -25,6 +26,7 @@ const blank = () => ({
   nightFlags: null, // { date, exercise, alcohol }
   nights: [], // pronóstico de cada noche y lo que pasó (modelo personal, learn.js)
   favorites: [], // comidas frecuentes { id, name, items, mult, absorption, thumb }
+  portions: [], // tus porciones: correcciones a Claude { key, nombre, porcion, gramos, carbohidratos_g, t }
   reminders: { basal: { on: false, time: '22:00' }, sensor: { on: false, start: null, days: 14 }, custom: [] },
   reportName: '',
   alertPrefs: { low: 70, high: 250, lowOn: true, highOn: true, predictOn: true, lossOn: true, nightOn: true, nightHour: 23, bolusOn: true, weeklyOn: true, weeklyHour: 20 },
@@ -665,6 +667,7 @@ function screenAjustes() {
 
     <div class="group-title">Tus datos</div>
     <div class="group">
+      ${row('porciones', ICON.utensils, 't-green', 'Tus porciones', (db.portions || []).length ? `${db.portions.length} guardada${db.portions.length === 1 ? '' : 's'}` : 'Ninguna')}
       ${row('informe', ICON.file, 't-indigo', 'Informe PDF', 'Para tu control')}
       ${row('respaldo', ICON.cloud, 't-sky', 'Respaldo y datos', bk || '—')}
     </div>
@@ -691,6 +694,7 @@ const PAGES = {
   notificaciones: { title: 'Notificaciones', html: () => notifCard() },
   recordatorios: { title: 'Recordatorios', html: () => remindersCard() },
   informe: { title: 'Informe PDF', html: () => reportCard() },
+  porciones: { title: 'Tus porciones', html: () => portionsCard() },
   respaldo: {
     title: 'Respaldo y datos',
     html: () => `${cloudCard()}
@@ -721,6 +725,17 @@ const PAGES = {
       <button class="btn block" data-act="cambiar-pin">Ingresar PIN de nuevo</button></div>`,
   },
 };
+
+function portionsCard() {
+  const list = db.portions || [];
+  return `<div class="card">
+    <p class="muted small" style="margin:0 0 ${list.length ? 12 : 0}px">Cuando corriges los gramos o los carbos de un alimento que estimó Claude, GlucoIA guarda tu porción y Claude la usa en tus próximas fotos y descripciones.</p>
+    ${list.length ? `<ul class="plist">${list.map((p) => `<li>
+      <div class="grow"><div class="nm">${esc(p.nombre)}</div><div class="muted small">${[esc(p.porcion), `${fmt(p.gramos)} g`, `${fmt(p.carbohidratos_g, 1)} g carbos`].filter(Boolean).join(' · ')}</div></div>
+      <button class="rm" data-pordel="${esc(p.key)}" aria-label="Olvidar">${ICON.x}</button></li>`).join('')}</ul>` : ''}
+  </div>
+  ${list.length ? '' : '<p class="muted small" style="margin:4px">Todavía no hay porciones: aparecen aquí cuando corriges una estimación y guardas la comida.</p>'}`;
+}
 
 function openSettingsPage(key) {
   if (key === 'fuentes') return openSources();
@@ -1043,10 +1058,33 @@ async function notifStatus() {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   const active = sub && Notification.permission === 'granted';
+  // El teléfono tiene suscripción pero el servidor la perdió (iOS la renueva a veces): se vuelve a registrar.
+  if (active && server.subscriptions === 0) {
+    try { await api('/api/push', { method: 'POST', body: JSON.stringify({ action: 'subscribe', subscription: sub.toJSON() }) }); server.subscriptions = 1; server.resubscribed = true; } catch { /* se muestra abajo */ }
+  }
+  const diag = $('#notif-diag'); if (diag) diag.innerHTML = serverDiagHtml(server, Boolean(active));
   on.hidden = Boolean(active); test.hidden = !active; off.hidden = !active;
   el.innerHTML = active
     ? `Activadas en este teléfono.${server.cron ? '' : ' <b>Falta programar el cron</b> (CRON_SECRET y cron-job.org, ver README): sin eso no llegan las alertas.'}`
     : Notification.permission === 'denied' ? 'Bloqueaste las notificaciones. Actívalas en Ajustes del iPhone → Notificaciones → GlucoIA.' : 'Desactivadas.';
+}
+
+/** Estado del servidor: si el cron corre, si lee el sensor, cuántos teléfonos reciben y la última «Tu noche». */
+function serverDiagHtml(s, active) {
+  const ok = (good, text) => `<li class="${good ? '' : 'bad'}"><i class="sdot ${good ? 'on' : ''}"></i><span>${text}</span></li>`;
+  const rows = [];
+  const cronMin = s.lastCron?.at ? minsAgo(s.lastCron.at) : null;
+  if (!s.cron) rows.push(ok(false, 'Falta CRON_SECRET en Vercel: sin eso el servidor no revisa tu glucosa ni calcula Tu noche.'));
+  else if (cronMin == null) rows.push(ok(false, 'El servidor todavía no se ha revisado nunca. Revisa en cron-job.org que el cronjob esté activo, cada 5 minutos, con la URL de /api/cron y tu clave.'));
+  else if (cronMin > 15) rows.push(ok(false, `El servidor no se revisa ${cronMin > 1440 ? `desde el ${new Date(s.lastCron.at).toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}` : ago(s.lastCron.at)}. Revisa en cron-job.org que el cronjob siga activo (lo desactivan si falla varias veces seguidas).`));
+  else rows.push(ok(true, `El servidor revisó tu glucosa ${ago(s.lastCron.at)}.`));
+  if (s.lastCron?.sensorError) rows.push(ok(false, `El servidor no pudo leer el sensor: ${esc(s.lastCron.sensorError)}`));
+  rows.push(ok(s.subscriptions > 0, s.subscriptions > 0 ? `${s.subscriptions} teléfono${s.subscriptions === 1 ? '' : 's'} recibe${s.subscriptions === 1 ? '' : 'n'} notificaciones${s.resubscribed ? ' (lo volví a registrar recién)' : ''}.` : active ? 'El servidor no tiene registrado este teléfono. Desactiva y vuelve a activar las notificaciones.' : 'Ningún teléfono recibe notificaciones.'));
+  if (db.alertPrefs.nightOn) {
+    const n = s.night;
+    rows.push(ok(Boolean(n && n.level !== 'sin-datos'), n ? `Última Tu noche: ${dayLabel(n.date).toLowerCase()} a las ${hhmm(n.computedAt)}, ${esc(n.label.toLowerCase())}.` : 'Tu noche todavía no se ha calculado en el servidor.'));
+  }
+  return `<ul class="diag">${rows.join('')}</ul>`;
 }
 
 async function enableNotifications() {
@@ -1079,7 +1117,8 @@ function notifCard() {
   const num = (k, min, max) => `<input type="number" inputmode="numeric" data-prefnum="${k}" value="${p[k]}" min="${min}" max="${max}" class="input" style="width:84px;padding:6px 8px;text-align:center">`;
   return `<div class="card">
     <h3 style="margin-bottom:6px">Notificaciones</h3>
-    <p class="muted small" id="notif-status" style="margin:0 0 14px">Revisando…</p>
+    <p class="muted small" id="notif-status" style="margin:0 0 10px">Revisando…</p>
+    <div id="notif-diag" style="margin:0 0 14px"></div>
     <button class="btn dark block" id="notif-on" hidden>Activar notificaciones</button>
     <button class="btn block" id="notif-test" hidden>Enviar una prueba</button>
     <div style="margin-top:16px">
@@ -1247,6 +1286,9 @@ function bind(root) {
 
   // Ajustes
   root.querySelector('#accept')?.addEventListener('change', (e) => { db.accepted = e.target.checked; save(); });
+  root.querySelectorAll('[data-pordel]').forEach((b) => b.addEventListener('click', () => {
+    db.portions = (db.portions || []).filter((p) => p.key !== b.dataset.pordel); save(); drawPage(); toast('Porción olvidada');
+  }));
   if (root.querySelector('#rem-add')) wireReminders(root);
   if ((root.querySelector('#bk-status') || root.querySelector('[data-page="respaldo"]')) && ui.server !== false && !ui.backupMetaLoaded) {
     ui.backupMetaLoaded = true;
@@ -1401,7 +1443,7 @@ async function compressImage(file, max = 1280, quality = 0.82) {
 }
 
 function openMealFlow(mode, preset = null) {
-  const st = { mode, image: null, desc: '', est: null, mult: 1, accepted: false, loading: false, error: '', name: '', when: localInputValue(), fav: false };
+  const st = { mode, image: null, desc: '', est: null, orig: null, answers: [], mult: 1, accepted: false, loading: false, error: '', name: '', when: localInputValue(), fav: false };
   const TITLES = { foto: 'Foto con IA', describir: 'Describir con IA', manual: 'Ya sé los carbos', barcode: 'Código de barras', etiqueta: 'Etiqueta nutricional', fav: 'Comida frecuente' };
   const title = preset?.name || TITLES[mode];
   if (preset) {
@@ -1489,8 +1531,10 @@ function openMealFlow(mode, preset = null) {
       <p class="muted small" style="margin:4px 0">Fibra ${t.fiber} g · ${t.kcal} kcal${fromAi ? ` · IG de la comida ponderado por sus carbohidratos · Rango probable ${fmt(e.rango_carbohidratos_g.min * (t.carbs / (st.origCarbs || t.carbs || 1)))}–${fmt(e.rango_carbohidratos_g.max * (t.carbs / (st.origCarbs || t.carbs || 1)))} g · Absorción ${esc(e.absorcion)}` : ''}</p>
       ${fromAi ? `
         ${e.notas ? `<p class="small" style="margin:8px 0">${esc(e.notas)}</p>` : ''}
-        ${!st.accepted && e.preguntas?.length ? `<div class="q"><b>Para afinar:</b> ${e.preguntas.map(esc).join(' · ')}</div>
-          <button class="link" style="margin-top:10px" id="redo">Responder y volver a analizar</button>` : ''}
+        ${!st.accepted && e.preguntas?.length ? `<div class="q"><b>Para afinar</b>
+          ${e.preguntas.map((q, i) => `<label class="field ans"><span>${esc(q)}</span><input class="input" data-ans="${i}" maxlength="120" placeholder="Tu respuesta" value="${esc(st.answers[i] || '')}"></label>`).join('')}
+          ${st.loading ? '<div class="loader"><i></i>Claude está recalculando…</div>' : '<button class="btn block" id="refine" style="margin-top:10px">Recalcular con mis respuestas</button>'}
+          ${st.error ? `<p class="error">${esc(st.error)}</p>` : ''}</div>` : ''}
         ${e.confianza === 'baja' ? '<div class="warn-box">Confianza baja: revisa bien los carbohidratos antes de usarlos.</div>' : ''}
         <p class="muted small">La IA puede equivocarse en varios gramos por plato. Corrige lo que no calce.</p>` : ''}
       <label class="check" style="margin:12px 0 4px"><input type="checkbox" id="fav" ${st.fav ? 'checked' : ''}><span>Guardar en comidas frecuentes</span></label>
@@ -1641,6 +1685,10 @@ function openMealFlow(mode, preset = null) {
 
   function persistMeal() {
     const t = totals();
+    if (st.orig && (mode === 'foto' || mode === 'describir')) {
+      const learned = learnPortions(st.orig, st.est.items);
+      if (learned.length) db.portions = mergePortions(db.portions || [], learned);
+    }
     const tIso = new Date(box.querySelector('#meal-t')?.value || st.when || Date.now()).toISOString();
     const name = (st.name || '').trim() || st.est.items.map((i) => i.nombre).join(', ') || 'Comida';
     if (st.fav) {
@@ -1657,23 +1705,34 @@ function openMealFlow(mode, preset = null) {
     return tIso;
   }
 
-  async function analyze() {
+  async function analyze({ answers = [] } = {}) {
+    const prev = st.est;
     st.loading = true; st.error = ''; draw();
     try {
+      const usePortions = mode === 'foto' || mode === 'describir';
       st.est = await api('/api/analyze', {
         method: 'POST',
         body: JSON.stringify({
+          answers,
+          previous: answers.length ? (prev?.items || []).map(({ nombre, porcion, gramos, carbohidratos_g }) => ({ nombre, porcion, gramos, carbohidratos_g })) : [],
+          portions: usePortions ? portionsForPrompt(db.portions || []) : [],
           image: st.image?.base64 || null, mediaType: 'image/jpeg',
           description: mode === 'etiqueta'
             ? `La foto es la ETIQUETA NUTRICIONAL de un producto envasado (Chile). Lee el nombre del producto si aparece y usa exactamente los valores de la tabla (por 100 g o por porción; en Chile "hidratos de carbono disponibles" ya excluye la fibra). Devuelve un solo alimento con la cantidad que comí: ${st.desc.trim() || '1 porción'}.`
             : st.desc.trim(),
         }),
       });
-      if (!st.est.items?.length) { st.error = st.est.notas || 'No se reconoció comida. Prueba con otra foto o descríbela.'; st.est = null; }
-      st.mult = 1; st.accepted = false;
-      if (st.est) st.origCarbs = mealTotals(st.est.items).carbs;
+      if (!st.est.items?.length) { st.error = st.est.notas || 'No se reconoció comida. Prueba con otra foto o descríbela.'; st.est = answers.length ? prev : null; }
+      else {
+        if (!answers.length) st.mult = 1;
+        st.accepted = false; st.answers = [];
+        st.origCarbs = mealTotals(st.est.items).carbs;
+        st.orig = JSON.parse(JSON.stringify(st.est.items));
+        if (answers.length) toast('Estimación actualizada');
+      }
     } catch (e) {
       st.error = e.code === 401 ? 'PIN incorrecto.' : e.message;
+      if (answers.length) st.est = prev;
     } finally { st.loading = false; draw(); }
   }
 
@@ -1686,9 +1745,12 @@ function openMealFlow(mode, preset = null) {
     const d = box.querySelector('#desc');
     d?.addEventListener('input', () => { st.desc = d.value; const g = box.querySelector('#go'); if (g) g.disabled = !(mode === 'foto' ? st.image : d.value.trim()); });
     box.querySelector('#go')?.addEventListener('click', analyze);
-    box.querySelector('#redo')?.addEventListener('click', () => {
-      st.desc = `${st.desc ? `${st.desc}\n` : ''}Respuestas: `; st.est = null; draw();
-      const ta = box.querySelector('#desc'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    box.querySelectorAll('[data-ans]').forEach((inp) => inp.addEventListener('input', () => { st.answers[Number(inp.dataset.ans)] = inp.value; }));
+    box.querySelector('#refine')?.addEventListener('click', () => {
+      const qs = st.est?.preguntas || [];
+      const answers = qs.map((q, i) => ({ q, a: (st.answers[i] || '').trim() })).filter((x) => x.a);
+      if (!answers.length) return toast('Responde al menos una pregunta.');
+      analyze({ answers });
     });
     box.querySelector('#m-go')?.addEventListener('click', () => {
       const c = Number(box.querySelector('#m-carbs').value);

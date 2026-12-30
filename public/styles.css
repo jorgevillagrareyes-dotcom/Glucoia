@@ -266,6 +266,16 @@ h3 { font-size: var(--fs-md); font-weight: 600; margin: 0; }
 .badge.media { background: #fbf0da; color: #8a5a0b; }
 .badge.baja { background: #fdeceb; color: var(--low); }
 .q { background: var(--card-soft); border-radius: 10px; padding: 10px 12px; font-size: var(--fs-sm); margin-top: 8px; }
+.q .field.ans { margin: 10px 0 0; }
+.q .field.ans > span { font-weight: 400; color: var(--text); }
+.q .field.ans .input { background: var(--card); padding: 8px 10px; }
+.q .loader { padding: 12px; }
+.plist { list-style: none; margin: 0; padding: 0; }
+.plist li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.plist .grow { flex: 1; min-width: 0; }
+.plist .nm { font-weight: 500; }
+.plist .rm { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 2px; }
+.plist .rm svg { width: 16px; height: 16px; }
 .loader { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 22px; font-size: var(--fs-sm); color: var(--muted); }
 .loader i { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--green); border-radius: 50%; animation: spin .8s linear infinite; }
 .bolus-num { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 8px 0; }
@@ -398,3 +408,10 @@ code { font: 12px ui-monospace, Menlo, monospace; background: var(--card-soft); 
 .srow + .srow::before { content: ""; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--line); }
 .srow-label { flex: 1; min-width: 0; }
 .srow-value { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+
+/* Diagnóstico del servidor (Notificaciones) */
+.diag { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.diag li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; color: var(--muted); }
+.diag li .sdot { flex: none; transform: translateY(-1px); }
+.diag li.bad { color: var(--text); }
+.diag li.bad .sdot { background: var(--low); }
