@@ -454,3 +454,7 @@ code { font: 12px ui-monospace, Menlo, monospace; background: var(--card-soft); 
 .tr-last { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .tr-prev { list-style: none; margin: 4px 0 0; padding: 0; }
 .tr-prev li { padding: 4px 0; }
+
+/* Sin zoom: doble toque desactivado y campos de 16 px (iOS hace zoom al tocar un campo con letra más chica) */
+html, body { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+input, select, textarea, .input, .field input, .field select, .field textarea, .it-grid input, .when input, .q .field.ans .input { font-size: 16px; }

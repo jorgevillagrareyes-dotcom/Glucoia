@@ -1,5 +1,5 @@
 // Service worker: guarda la app para abrir rápido; los datos (/api) siempre van a la red.
-const CACHE = 'glucoia-v13';
+const CACHE = 'glucoia-v14';
 const ASSETS = ['/', '/index.html', '/styles.css', '/manifest.json', '/js/app.js', '/js/bolus.js', '/js/icons.js', '/js/sources.js', '/js/forecast.js', '/js/learn.js', '/js/nutri.js', '/js/report.js', '/js/pdf.js', '/js/patterns.js', '/js/portions.js', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -11,14 +11,13 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.origin !== location.origin) return;
-  // Red primero (para recibir actualizaciones), caché si no hay conexión.
-  e.respondWith(
-    fetch(e.request).then((r) => {
-      const copy = r.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
-      return r;
-    }).catch(() => caches.match(e.request).then((m) => m || caches.match('/index.html')))
-  );
+  // Primero lo guardado (abre al instante) y en paralelo se baja la versión nueva para la próxima vez.
+  e.respondWith(caches.open(CACHE).then(async (c) => {
+    const cached = await c.match(e.request, { ignoreSearch: url.pathname === '/' });
+    const network = fetch(e.request).then((r) => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    if (cached) { e.waitUntil(network.catch(() => {})); return cached; }
+    return network.catch(() => c.match('/index.html'));
+  }));
 });
 
 // Notificaciones push (alertas de glucosa y «Tu noche»)

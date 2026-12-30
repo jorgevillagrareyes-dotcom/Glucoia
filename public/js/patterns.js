@@ -11,12 +11,42 @@ const r0 = (x) => (x == null ? null : Math.round(x));
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
 
+// Índice ordenado del historial (se rehace solo si cambia): búsquedas binarias en vez de recorrer todo.
+let IDX = null;
+function index(cgm) {
+  const last = cgm.length ? cgm[cgm.length - 1].t : null;
+  if (IDX && IDX.src === cgm && IDX.len === cgm.length && IDX.last === last) return IDX;
+  const pts = cgm.map((p) => ({ ms: ms(p.t), v: p.v, t: p.t }));
+  let sorted = true;
+  for (let i = 1; i < pts.length; i++) if (pts[i].ms < pts[i - 1].ms) { sorted = false; break; }
+  if (!sorted) pts.sort((a, b) => a.ms - b.ms);
+  IDX = { src: cgm, len: cgm.length, last, pts };
+  return IDX;
+}
+/** Primer índice con ms ≥ t. */
+function lowerBound(pts, t) {
+  let lo = 0; let hi = pts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (pts[mid].ms < t) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+/** Lecturas entre a y b (ms), con {t, v}. */
+function slice(cgm, a, b, { incA = true, incB = true } = {}) {
+  const { pts } = index(cgm);
+  const out = [];
+  for (let i = lowerBound(pts, a); i < pts.length && (incB ? pts[i].ms <= b : pts[i].ms < b); i++) {
+    if (!incA && pts[i].ms === a) continue;
+    out.push(pts[i]);
+  }
+  return out;
+}
 function nearest(cgm, t, tolMin) {
+  const { pts } = index(cgm);
+  const i = lowerBound(pts, t);
   let best = null; let bd = Infinity;
-  for (const p of cgm) { const d = Math.abs(ms(p.t) - t); if (d < bd) { bd = d; best = p; } }
+  for (const j of [i - 1, i]) { if (j >= 0 && j < pts.length) { const d = Math.abs(pts[j].ms - t); if (d < bd) { bd = d; best = pts[j]; } } }
   return best && bd <= tolMin * MIN ? best.v : null;
 }
-const between = (cgm, a, b) => cgm.filter((p) => ms(p.t) > a && ms(p.t) <= b).map((p) => p.v);
+const between = (cgm, a, b) => slice(cgm, a, b, { incA: false }).map((p) => p.v);
 
 export function slotOf(hour) {
   if (hour >= 5 && hour < 11) return 'desayuno';
@@ -119,8 +149,8 @@ export function mealResponse(meal, { cgm = [], meals = [], doses = [], now = Dat
   const t = ms(meal.t);
   const elapsed = (now - t) / MIN;
   const pre = nearest(cgm, t - 5 * MIN, 20);
-  const win = cgm.filter((p) => ms(p.t) >= t - 10 * MIN && ms(p.t) <= t + 3 * H).sort((a, b) => ms(a.t) - ms(b.t));
-  const after = win.filter((p) => ms(p.t) > t);
+  const win = slice(cgm, t - 10 * MIN, t + 3 * H);
+  const after = win.filter((p) => p.ms > t);
   if (pre == null && after.length < 3) return null;
   const at2 = elapsed >= 120 ? nearest(cgm, t + 2 * H, 20) : null;
   const at3 = elapsed >= 180 ? nearest(cgm, t + 3 * H, 20) : null;
@@ -139,9 +169,9 @@ export function mealResponse(meal, { cgm = [], meals = [], doses = [], now = Dat
     else grade = 'verde';
   }
   return {
-    pre, at2, at3, peak: pk ? pk.v : null, peakMin: pk ? Math.round((ms(pk.t) - t) / MIN) : null, rise,
+    pre, at2, at3, peak: pk ? pk.v : null, peakMin: pk ? Math.round((pk.ms - t) / MIN) : null, rise,
     min4, low: min4 != null && min4 < 70, stacked, pending, minutesLeft: pending ? Math.ceil(120 - elapsed) : 0, grade,
-    points: win.map((p) => ({ min: Math.round((ms(p.t) - t) / MIN), v: p.v })),
+    points: win.map((p) => ({ min: Math.round((p.ms - t) / MIN), v: p.v })),
   };
 }
 
@@ -158,12 +188,12 @@ const PERIODS = [['madrugada', 0, 6], ['mañana', 6, 12], ['tarde', 12, 18], ['n
 
 /** Minutos que representa cada lectura (hasta 20 min si hay un hueco). */
 function weighted(pts) {
-  return pts.map((p, i) => ({ ...p, w: i + 1 < pts.length ? Math.min(20, (ms(pts[i + 1].t) - ms(p.t)) / MIN) : 5 }));
+  return pts.map((p, i) => ({ ...p, w: i + 1 < pts.length ? Math.min(20, ((pts[i + 1].ms ?? ms(pts[i + 1].t)) - (p.ms ?? ms(p.t))) / MIN) : 5 }));
 }
-function byLocalDay(cgm, tz) {
+function byLocalDay(cgm, tz, fromMs = -Infinity) {
   const days = new Map();
-  for (const p of [...cgm].sort((a, b) => ms(a.t) - ms(b.t))) {
-    const lp = localParts(ms(p.t), tz);
+  for (const p of slice(cgm, fromMs, Infinity)) {
+    const lp = localParts(p.ms, tz);
     if (!days.has(lp.date)) days.set(lp.date, []);
     days.get(lp.date).push({ ...p, hour: lp.hour });
   }
@@ -176,8 +206,9 @@ function prevDays(date, n) {
 }
 
 /** Tiempo en rango (70–180) de un día local. `minutes` = minutos con lecturas. */
-export function dayInRange(cgm, date, tz = 'America/Santiago') {
-  const pts = weighted(byLocalDay(cgm, tz).get(date) || []);
+export function dayInRange(cgm, date, tz = 'America/Santiago', grouped = null) {
+  const g = grouped || byLocalDay(cgm, tz, Date.parse(`${date}T00:00:00Z`) - 15 * H);
+  const pts = weighted(g.get(date) || []);
   const total = pts.reduce((a, p) => a + p.w, 0);
   if (!total) return { date, pct: null, minutes: 0 };
   const inR = pts.filter((p) => p.v >= 70 && p.v <= 180).reduce((a, p) => a + p.w, 0);
@@ -187,8 +218,9 @@ export function dayInRange(cgm, date, tz = 'America/Santiago') {
 /** Hoy y los días anteriores con su % en rango y si llegaste a la meta (días con ≥ 12 h de lecturas). */
 export function goalDays({ cgm = [], goal = 70, days = 7, now = Date.now(), tz = 'America/Santiago' }) {
   const today = localParts(now, tz).date;
+  const grouped = byLocalDay(cgm, tz, now - (days + 1) * 24 * H);
   return [today, ...prevDays(today, days - 1)].map((date) => {
-    const r = dayInRange(cgm, date, tz);
+    const r = dayInRange(cgm, date, tz, grouped);
     const enough = date === today ? r.minutes >= 60 : r.minutes >= 12 * 60;
     return { ...r, today: date === today, enough, met: enough && r.pct != null ? r.pct >= goal : null };
   });
@@ -204,7 +236,7 @@ export function goalDays({ cgm = [], goal = 70, days = 7, now = Date.now(), tz =
 export function detectPatterns({ cgm = [], meals = [], doses = [], now = Date.now(), tz = 'America/Santiago' }) {
   const today = localParts(now, tz).date;
   const days = prevDays(today, 7);
-  const grouped = byLocalDay(cgm, tz);
+  const grouped = byLocalDay(cgm, tz, now - 9 * 24 * H);
   const out = [];
   for (const [name, from, to] of PERIODS) {
     let hi = 0; let lo = 0; let seen = 0;
@@ -231,7 +263,7 @@ export function detectPatterns({ cgm = [], meals = [], doses = [], now = Date.no
   for (const [slot, rises] of Object.entries(bySlot)) {
     if (rises.length >= 3) out.push({ key: `comida-${slot}`, kind: 'comida', text: `Tu ${slot} te subió mucho ${rises.length} veces en 14 días (en promedio +${Math.round(avg(rises))} mg/dL).`, count: rises.length });
   }
-  const best = days.map((d) => ({ ...dayInRange(cgm, d, tz) })).filter((r) => r.minutes >= 18 * 60 && r.pct != null).sort((a, b) => b.pct - a.pct)[0];
+  const best = days.map((d) => ({ ...dayInRange(cgm, d, tz, grouped) })).filter((r) => r.minutes >= 18 * 60 && r.pct != null).sort((a, b) => b.pct - a.pct)[0];
   if (best) {
     const label = new Date(`${best.date}T12:00:00Z`).toLocaleDateString('es-CL', { weekday: 'long', timeZone: 'UTC' });
     out.push({ key: `mejor-${best.date}`, kind: 'mejor', text: `Tu mejor día de la semana fue el ${label}: ${best.pct}% en rango.`, date: best.date, pct: best.pct });

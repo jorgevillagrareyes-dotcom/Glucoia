@@ -88,10 +88,21 @@ export function forecast({ bg, now = Date.now(), cgm = [], doses = [], meals = [
 
 /* ---------- Zona horaria ---------- */
 
+// Crear un Intl.DateTimeFormat es caro: se guarda uno por zona horaria, y los resultados por minuto.
+const FMT = new Map();
+const PARTS = new Map();
 export function localParts(tMs, tz = 'America/Santiago') {
-  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const minute = Math.floor(Number(tMs) / 60000);
+  const key = `${tz}|${minute}`;
+  const hit = PARTS.get(key);
+  if (hit) return { ...hit };
+  let f = FMT.get(tz);
+  if (!f) { f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); FMT.set(tz, f); }
   const o = Object.fromEntries(f.formatToParts(new Date(tMs)).map((p) => [p.type, p.value]));
-  return { date: `${o.year}-${o.month}-${o.day}`, hour: Number(o.hour), minute: Number(o.minute) };
+  const r = { date: `${o.year}-${o.month}-${o.day}`, hour: Number(o.hour), minute: Number(o.minute) };
+  if (PARTS.size > 50000) PARTS.clear();
+  PARTS.set(key, r);
+  return { ...r };
 }
 
 /**

@@ -49,3 +49,14 @@ test('ranking: las que más y menos suben, sin repetir', () => {
   assert.deepEqual(r.worst.map((x) => x.name), ['a', 'c']);
   assert.deepEqual(r.best.map((x) => x.name), ['b', 'd']);
 });
+
+import { localParts } from '../public/js/forecast.js';
+test('el historial desordenado da el mismo resultado (índice ordenado)', () => {
+  const cgm = curve((m) => (m < 0 ? 100 : 100 + Math.min(m, 60)));
+  const shuffled = [...cgm].reverse();
+  assert.deepEqual(mealResponse(meal, { cgm: shuffled, now: T0 + 4 * 3600000 }), mealResponse(meal, { cgm, now: T0 + 4 * 3600000 }));
+});
+test('localParts con caché entrega copias correctas', () => {
+  const a = localParts(T0, 'America/Santiago'); a.hour = 99;
+  assert.deepEqual(localParts(T0, 'America/Santiago'), { date: '2026-12-30', hour: 13, minute: 0 });
+});
