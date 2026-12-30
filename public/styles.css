@@ -310,10 +310,10 @@ h3 { font-size: var(--fs-md); font-weight: 600; margin: 0; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: rgba(250, 250, 248, .9);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-top: 1px solid var(--line); padding: 6px 4px calc(4px + env(safe-area-inset-bottom));
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
 }
 .tabbar button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--faint); font-weight: 500; font-size: 10px; cursor: pointer; padding: 2px 0; }
-.tabbar .pillicon { width: 44px; height: 28px; border-radius: 14px; display: grid; place-items: center; }
+.tabbar .pillicon { width: 40px; height: 28px; border-radius: 14px; display: grid; place-items: center; }
 .tabbar svg { width: 20px; height: 20px; }
 .tabbar button.on { color: var(--text); }
 .tabbar button.on .pillicon { background: var(--card-soft); }
@@ -431,3 +431,26 @@ code { font: 12px ui-monospace, Menlo, monospace; background: var(--card-soft); 
 .rank li:last-child { border-bottom: 0; }
 .rank .grow { flex: 1; min-width: 0; }
 .rank b { font-variant-numeric: tabular-nums; font-weight: 500; }
+
+/* Análisis */
+.goal-num { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 8px; }
+.goal-num b { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.03em; }
+.goal-bar { position: relative; height: 8px; border-radius: 99px; background: var(--card-soft); }
+.goal-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: var(--high); }
+.goal-bar i.ok { background: var(--ok); }
+.goal-bar span { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .5; }
+.goal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 14px; text-align: center; font-size: var(--fs-xs); color: var(--muted); }
+.goal-days div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.goal-days i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.goal-days .met i { background: var(--ok); } .goal-days .miss i { background: var(--high); }
+.goal-days span { text-transform: capitalize; }
+.pat { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.pat li { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
+.pat li:first-child { border-top: 0; }
+.pat li i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; transform: translateY(-1px); }
+.tr { margin: 4px 0 8px; padding-left: 18px; font-size: var(--fs-sm); }
+.tr li { margin: 4px 0; }
+.tr-h { font-weight: 600; margin-top: 10px; }
+.tr-last { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tr-prev { list-style: none; margin: 4px 0 0; padding: 0; }
+.tr-prev li { padding: 4px 0; }

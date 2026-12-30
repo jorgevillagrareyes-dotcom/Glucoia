@@ -2,6 +2,7 @@ const s = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="curre
 
 export const ICON = {
   book: s('<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/><path d="M6 8h2M6 12h2M16 8h2M16 12h2"/>'),
+  chart: s('<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m7 14 4-4 3 3 5-6"/>'),
   utensils: s('<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>'),
   pen: s('<path d="M13 21h8"/><path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>'),
   divide: s('<circle cx="12" cy="6" r="1.2" fill="currentColor"/><line x1="5" x2="19" y1="12" y2="12"/><circle cx="12" cy="18" r="1.2" fill="currentColor"/>'),

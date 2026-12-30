@@ -4,6 +4,7 @@ import { readSensor, storeHistory } from '../lib/glucose-source.js';
 import { decideAlerts, decideBolusAlerts, nightStep, DEFAULT_PREFS } from '../lib/alerts.js';
 import { dueReminders } from '../lib/reminders.js';
 import { runWeekly } from '../lib/weekly.js';
+import { dailyNotice } from '../public/js/patterns.js';
 
 export const config = { maxDuration: 60 };
 import { sendToAll } from '../lib/push.js';
@@ -116,6 +117,24 @@ export default async function handler(req, res) {
         report.night = r.level;
         report.nightPush = sentPush.sent;
       }
+    }
+  }
+
+  // Tu día: meta diaria en rango lograda y patrones nuevos, a la hora elegida (21:00 por defecto).
+  if ((prefs.goalOn || prefs.patternsOn) && lp.hour === Number(prefs.dailyHour)) {
+    const sentDay = await getJSON('daily-sent', null);
+    if (sentDay !== lp.date) {
+      await setJSON('daily-sent', lp.date);
+      const backup = await getJSON('backup', null);
+      const sentPatterns = await getJSON('patterns-sent', {});
+      const d = dailyNotice({ cgm, meals: backup?.meals || state.meals || [], doses: backup?.doses || state.doses || [], now, tz, prefs, sent: sentPatterns });
+      if (d.lines.length) {
+        await sendToAll({ title: d.lines[0].startsWith('Lograste') ? 'Meta del día lograda' : 'Un patrón en tu glucosa', body: d.lines.join(' '), tag: 'daily', url: '/?tab=analisis' }, { urgency: 'normal', ttl: 3 * 3600 });
+        for (const k of d.keys) sentPatterns[k] = now;
+        for (const k of Object.keys(sentPatterns)) if (now - sentPatterns[k] > 30 * 86400000) delete sentPatterns[k];
+        await setJSON('patterns-sent', sentPatterns);
+      }
+      report.daily = d.lines.length ? d.lines : 'nada que avisar';
     }
   }
 
